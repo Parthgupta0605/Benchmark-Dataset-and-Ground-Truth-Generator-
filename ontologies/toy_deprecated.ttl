@@ -1,0 +1,20 @@
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix :     <http://example.org/toy-deprecated#> .
+
+<http://example.org/toy-deprecated> a owl:Ontology ;
+    rdfs:comment "Deprecated concepts must not become tables. FIBO marks retired classes with owl:deprecated rather than removing them." .
+
+:Instrument a owl:Class ; rdfs:label "Instrument" .
+:OldInstrument a owl:Class ; rdfs:label "Old Instrument" ; owl:deprecated true .
+
+:isin a owl:DatatypeProperty ;
+    rdfs:label "ISIN" ; rdfs:domain :Instrument ; rdfs:range xsd:string .
+:issueDate a owl:DatatypeProperty ;
+    rdfs:label "Issue Date" ; rdfs:domain :Instrument ; rdfs:range xsd:date .
+
+:legacyCode a owl:DatatypeProperty ;
+    rdfs:label "Legacy Code" ; rdfs:domain :OldInstrument ; rdfs:range xsd:string .
+:legacyName a owl:DatatypeProperty ;
+    rdfs:label "Legacy Name" ; rdfs:domain :OldInstrument ; rdfs:range xsd:string .

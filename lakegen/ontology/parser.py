@@ -13,6 +13,7 @@ class Concept:
     iri: str
     label: str
     parents: list[str] = field(default_factory=list)
+    deprecated: bool = False
 
 
 @dataclass
@@ -47,6 +48,28 @@ class Ontology:
             targets |= self.ancestors(concept_iri)
         out = [p for p in self.data_properties.values() if targets & set(p.domains)]
         return sorted(out, key=lambda p: p.label)
+
+    def children(self, concept_iri: str) -> list[str]:
+        return sorted(c.iri for c in self.concepts.values() if concept_iri in c.parents)
+
+    def is_leaf(self, concept_iri: str) -> bool:
+        return not self.children(concept_iri)
+
+    def nearest_ancestors(self, concept_iri: str, candidates: set[str]) -> list[str]:
+        frontier = [p for p in self.concepts[concept_iri].parents if p in self.concepts]
+        seen: set[str] = set()
+        while frontier:
+            hits = sorted(p for p in frontier if p in candidates)
+            if hits:
+                return hits
+            nxt: list[str] = []
+            for p in frontier:
+                if p in seen:
+                    continue
+                seen.add(p)
+                nxt.extend(q for q in self.concepts[p].parents if q in self.concepts)
+            frontier = nxt
+        return []
 
     def ancestors(self, concept_iri: str) -> set[str]:
         seen: set[str] = set()
@@ -130,6 +153,13 @@ def _restriction_ranges(graph: Graph, prop_iri: str) -> list[str]:
     return out
 
 
+def _is_deprecated(graph: Graph, node: URIRef) -> bool:
+    for value in graph.objects(node, OWL.deprecated):
+        if str(value).lower() in ("true", "1"):
+            return True
+    return (node, RDF.type, OWL.DeprecatedClass) in graph
+
+
 def _is_functional(graph: Graph, prop: URIRef) -> bool:
     if (prop, RDF.type, OWL.FunctionalProperty) in graph:
         return True
@@ -161,7 +191,12 @@ def build_ontology(graph: Graph) -> Ontology:
         parents = [
             str(p) for p in graph.objects(cls, RDFS.subClassOf) if isinstance(p, URIRef)
         ]
-        onto.concepts[iri] = Concept(iri=iri, label=_label(graph, cls), parents=parents)
+        onto.concepts[iri] = Concept(
+            iri=iri,
+            label=_label(graph, cls),
+            parents=parents,
+            deprecated=_is_deprecated(graph, cls),
+        )
 
     restriction_domains = _restriction_domains(graph)
 

@@ -89,6 +89,13 @@ def check_invariants(schema: SchemaSet) -> list[Violation]:
     for missing in sorted(ref_columns - fk_columns):
         v.append(Violation("reference_has_fk", f"{missing[0]}.{missing[1]} has no foreign key column"))
 
+    for table in schema.tables.values():
+        for col in table.columns:
+            if col.is_primary_key and col.foreign_key is None:
+                continue
+            if col.semantic_type is None:
+                v.append(Violation("column_has_provenance", f"{table.name}.{col.name} has no semantic type"))
+
     for ref in schema.references:
         if ref.child_table not in schema.tables or ref.parent_table not in schema.tables:
             v.append(
@@ -122,6 +129,17 @@ def check_invariants(schema: SchemaSet) -> list[Violation]:
     return v
 
 
+def dependency_cycles(schema: SchemaSet) -> list[list[str]]:
+    import networkx as nx
+
+    g = nx.DiGraph()
+    g.add_nodes_from(schema.tables)
+    for r in schema.references:
+        if r.child_table != r.parent_table:
+            g.add_edge(r.child_table, r.parent_table)
+    return [sorted(c) for c in nx.simple_cycles(g)]
+
+
 def compute_metrics(schema: SchemaSet, n_concepts: int | None = None) -> dict:
     tables = list(schema.tables.values())
     if not tables:
@@ -146,6 +164,9 @@ def compute_metrics(schema: SchemaSet, n_concepts: int | None = None) -> dict:
         connected.add(r.child_table)
         connected.add(r.parent_table)
 
+    cycles = dependency_cycles(schema)
+    subclass_refs = sum(1 for r in schema.references if r.property_iri == "rdfs:subClassOf")
+
     metrics = {
         "tables": len(tables),
         "references": len(schema.references),
@@ -158,6 +179,9 @@ def compute_metrics(schema: SchemaSet, n_concepts: int | None = None) -> dict:
         "orphan_tables": len(tables) - len(connected),
         "shared_semantic_types": len(shared),
         "candidate_exact_join_pairs": candidate_pairs,
+        "subclass_references": subclass_refs,
+        "dependency_cycles": len(cycles),
+        "tables_in_cycles": len({t for c in cycles for t in c}),
     }
     if n_concepts:
         metrics["concepts"] = n_concepts

@@ -37,7 +37,7 @@ def explain_concepts(onto: Ontology, cfg: BuildConfig | None = None) -> list[Con
 
     out: list[ConceptDecision] = []
     for iri, concept in onto.concepts.items():
-        props = onto.data_properties_of(iri, cfg.inherit_properties)
+        props = onto.data_properties_of(iri, cfg.inherits)
         inherited = {}
         for p in props:
             if p.iri not in own.get(iri, set()):

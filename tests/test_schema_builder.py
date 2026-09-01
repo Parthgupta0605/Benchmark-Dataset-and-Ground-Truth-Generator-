@@ -122,8 +122,29 @@ def test_cyclic_ontology_produces_cycle():
     assert ("Organization", "Account") in edges
 
 
-def test_inherited_properties_appear_in_subclass_table():
+def test_class_table_inheritance_does_not_duplicate_parent_columns():
     schema = load("toy_restriction")
+    assert set(schema["Bond"].column_names) == {
+        "ID",
+        "Coupon Rate",
+        "Maturity Date",
+        "issuedBy",
+    }
+    assert "ISIN" in schema["Instrument"].column_names
+
+
+def test_class_table_inheritance_links_subclass_to_parent():
+    schema = load("toy_restriction")
+    pk = schema["Bond"].column("ID")
+    assert pk.is_primary_key
+    assert pk.foreign_key.table == "Instrument"
+    assert pk.foreign_key.column == "ID"
+    assert any(r.property_iri == "rdfs:subClassOf" for r in schema.references)
+
+
+def test_leaf_only_drops_superclass_and_inherits_columns():
+    schema = load("toy_restriction", BuildConfig(subclass_strategy="leaf_only"))
+    assert "Instrument" not in schema.tables
     assert set(schema["Bond"].column_names) == {
         "ID",
         "ISIN",
@@ -132,6 +153,12 @@ def test_inherited_properties_appear_in_subclass_table():
         "Maturity Date",
         "issuedBy",
     }
+
+
+def test_duplicate_strategy_reproduces_old_behaviour():
+    schema = load("toy_restriction", BuildConfig(subclass_strategy="duplicate"))
+    assert "ISIN" in schema["Bond"].column_names
+    assert "ISIN" in schema["Instrument"].column_names
 
 
 def test_roundtrip_serialisation(tmp_path, fig1):

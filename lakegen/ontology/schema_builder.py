@@ -12,17 +12,32 @@ class BuildConfig:
     min_data_properties: int = 2
     id_column: str = "ID"
     id_dtype: str = "xsd:integer"
-    inherit_properties: bool = True
+    subclass_strategy: str = "class_table"
     merge_strategy: str = "single"
     promote_unmergeable: bool = True
+    exclude_deprecated: bool = True
+    inherit_properties: bool | None = None
+
+    @property
+    def inherits(self) -> bool:
+        if self.inherit_properties is not None:
+            return self.inherit_properties
+        return self.subclass_strategy != "class_table"
 
 
 def _table_concepts(
     onto: Ontology, cfg: BuildConfig
 ) -> tuple[list[str], dict[str, list[str]], list[str]]:
     rich, sparse = [], []
+    excluded: list[str] = []
     for iri in onto.concepts:
-        n = len(onto.data_properties_of(iri, cfg.inherit_properties))
+        if cfg.exclude_deprecated and onto.concepts[iri].deprecated:
+            excluded.append(iri)
+            continue
+        if cfg.subclass_strategy == "leaf_only" and not onto.is_leaf(iri):
+            excluded.append(iri)
+            continue
+        n = len(onto.data_properties_of(iri, cfg.inherits))
         (rich if n >= cfg.min_data_properties else sparse).append(iri)
 
     rich_set = set(rich)
@@ -31,7 +46,7 @@ def _table_concepts(
     promoted: list[str] = []
 
     for iri in sparse:
-        if not onto.data_properties_of(iri, cfg.inherit_properties):
+        if not onto.data_properties_of(iri, cfg.inherits):
             dropped.append(iri)
             continue
         hosts = _merge_hosts(onto, iri, rich_set)
@@ -45,6 +60,7 @@ def _table_concepts(
             dropped.append(iri)
 
     rich.extend(promoted)
+    dropped.extend(excluded)
     return sorted(rich, key=lambda i: onto.concepts[i].label), merged, dropped
 
 
@@ -109,7 +125,7 @@ def build_schemata(onto: Ontology, cfg: BuildConfig | None = None) -> SchemaSet:
         )
         taken.add(cfg.id_column)
         for concept_iri in table.source_concepts:
-            for prop in onto.data_properties_of(concept_iri, cfg.inherit_properties):
+            for prop in onto.data_properties_of(concept_iri, cfg.inherits):
                 if any(c.semantic_type == prop.iri for c in table.columns):
                     continue
                 name = dedupe(prop.label, taken)
@@ -122,6 +138,9 @@ def build_schemata(onto: Ontology, cfg: BuildConfig | None = None) -> SchemaSet:
                         source_concept=concept_iri,
                     )
                 )
+
+    if cfg.subclass_strategy == "class_table":
+        _link_subclasses(schema, onto, table_of, cfg)
 
     seen: set[tuple[str, str, str]] = set()
     for prop in sorted(onto.object_properties.values(), key=lambda p: p.iri):
@@ -159,6 +178,57 @@ def build_schemata(onto: Ontology, cfg: BuildConfig | None = None) -> SchemaSet:
 
     schema.dropped_concepts = sorted(dropped)
     return schema
+
+
+def _link_subclasses(
+    schema: SchemaSet, onto: Ontology, table_of: dict[str, str], cfg: BuildConfig
+) -> None:
+    table_concepts = {
+        iri for iri, name in table_of.items() if schema[name].source_concepts[0] == iri
+    }
+    for concept_iri in sorted(table_concepts, key=lambda i: onto.concepts[i].label):
+        parents = onto.nearest_ancestors(concept_iri, table_concepts)
+        if not parents:
+            continue
+        child = schema[table_of[concept_iri]]
+        primary, extra = parents[0], parents[1:]
+
+        parent_table = schema[table_of[primary]]
+        child.column(cfg.id_column).foreign_key = ForeignKey(
+            table=parent_table.name, column=parent_table.primary_key.name
+        )
+        schema.references.append(
+            Reference(
+                child_table=child.name,
+                child_column=cfg.id_column,
+                parent_table=parent_table.name,
+                parent_column=parent_table.primary_key.name,
+                property_iri="rdfs:subClassOf",
+            )
+        )
+
+        for other in extra:
+            other_table = schema[table_of[other]]
+            name = dedupe(f"{other_table.name} ID", set(child.column_names))
+            child.columns.append(
+                Column(
+                    name=name,
+                    semantic_type=f"{other}#id",
+                    dtype=cfg.id_dtype,
+                    foreign_key=ForeignKey(
+                        table=other_table.name, column=other_table.primary_key.name
+                    ),
+                )
+            )
+            schema.references.append(
+                Reference(
+                    child_table=child.name,
+                    child_column=name,
+                    parent_table=other_table.name,
+                    parent_column=other_table.primary_key.name,
+                    property_iri="rdfs:subClassOf",
+                )
+            )
 
 
 def _short_dtype(range_iri: str | None) -> str:

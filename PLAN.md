@@ -91,6 +91,50 @@ Corpora get regenerated dozens of times; the healthcare corpus alone is ~170k ce
 | 3 | `ontologies/toy_sparse.ttl` | 5 | Concept-merge rule |
 | 4 | FIBO module subset | ~20 | Real-world scale |
 
+### Finalised rules for ontology → schema
+
+| # | Rule | Status |
+|---|---|---|
+| R1 | Concepts → tables, minus exclusions (deprecated, zero data properties, blank nodes) | done |
+| R2 | Data properties → columns; union domains expand, intersection domains do not | done |
+| R3 | Object properties → FK; functional on domain, non-functional on range via inverse | done |
+| R4 | Sparse concepts inline only along a functional property into exactly one host | done |
+| R5 | Cycles detected and reported at schema time; resolved in Phase 2 | detection done |
+| R6 | Subclass → PK/FK: child PK doubles as FK to nearest ancestor table | done |
+| R7 | `owl:imports` resolved from a local catalog before parsing | done |
+| R8 | Semantic type = the property IRI; synthetic PKs get a per-concept unique type | done |
+| R9 | Enforced vs asserted joins | deferred to Phase 4 |
+| R10 | Determinism: same ontology + config → identical schema | tested |
+| R11 | Curation allowlist for real ontologies | not started |
+| R12 | Multi-valued data properties flatten to one column (recorded, not silent) | open |
+
+`subclass_strategy` defaults to `class_table`. `leaf_only` and `duplicate` are kept for
+comparison. Effect on FIBO FinancialInstruments:
+
+| strategy | tables | refs | subclass refs | avg cols | orphans | cycles | join pairs |
+|---|---|---|---|---|---|---|---|
+| class_table | 46 | 25 | 16 | 2.54 | 19 | 0 | 16 |
+| leaf_only | 125 | 1 | 0 | 2.50 | 123 | 0 | 1080 |
+| duplicate | 176 | 26 | 0 | 2.62 | 151 | 1 | 2201 |
+
+`class_table` wins on every axis that matters: a quarter of the tables, orphan rate
+down from 86% to 41%, and the candidate join count collapses from 2201 to 16 because
+the inheritance-duplication noise is gone. The 16 subclass references are *enforced*
+joins — generation order flows parent → child, so overlap holds by construction.
+
+### Sanity check tiers
+
+1. **Structural** (asserted) — one PK per table; FKs resolve to a real parent PK;
+   references and FK columns in bijection; unique column names; no self-references;
+   every concept placed once or explicitly dropped.
+2. **Provenance** (asserted) — every column traces to a declared property IRI; every
+   table traces to a concept IRI; nothing invented.
+3. **Join soundness** (deferred with R9) — every emitted join is enforced; no join
+   between a concept and its own ancestor; no join on a synthetic ID type.
+4. **Shape** (reported, never asserted) — table count, avg/max columns, degenerate
+   tables, orphan rate, drop rate, coverage, cycles. Compare to Table 2 as a confound.
+5. **Differential** (asserted) — determinism; config changes move metrics predictably.
+
 ### Findings from real FIBO (rung 4)
 
 Run: `python scripts/inspect_ontology.py <module>.rdf --format xml --imports ontologies/fibo --audit`

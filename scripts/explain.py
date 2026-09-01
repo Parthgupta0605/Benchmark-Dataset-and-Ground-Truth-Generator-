@@ -24,7 +24,7 @@ def main() -> int:
     ap.add_argument("--column", metavar="TABLE.COLUMN", help="show where one column came from")
     ap.add_argument("--outcome", choices=["table", "merged", "dropped", "promoted"])
     ap.add_argument("--min-data-properties", type=int, default=2)
-    ap.add_argument("--no-inherit", action="store_true")
+    ap.add_argument("--subclass", choices=["class_table","leaf_only","duplicate"], default="class_table")
     ap.add_argument("--merge", choices=["single","all","never"], default="single")
     ap.add_argument("--no-promote", action="store_true")
     ap.add_argument("--limit", type=int, default=0)
@@ -44,7 +44,7 @@ def main() -> int:
 
     cfg = BuildConfig(
         min_data_properties=args.min_data_properties,
-        inherit_properties=not args.no_inherit,
+        subclass_strategy=args.subclass,
         merge_strategy=args.merge,
         promote_unmergeable=not args.no_promote,
     )

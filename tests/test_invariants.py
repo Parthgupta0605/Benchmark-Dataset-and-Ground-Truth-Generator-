@@ -12,9 +12,10 @@ FILES = sorted(ONTOLOGIES.glob("*.ttl"))
 
 CONFIGS = [
     BuildConfig(min_data_properties=mp, merge_strategy=ms,
-                promote_unmergeable=pu, inherit_properties=ip)
-    for mp, ms, pu, ip in itertools.product(
-        [1, 2, 3], ["single", "all", "never"], [True, False], [True, False]
+                promote_unmergeable=pu, subclass_strategy=sc)
+    for mp, ms, pu, sc in itertools.product(
+        [1, 2, 3], ["single", "all", "never"], [True, False],
+        ["class_table", "leaf_only", "duplicate"]
     )
 ]
 
@@ -108,7 +109,8 @@ def test_explain_agrees_with_builder():
 def test_explain_records_inheritance_source():
     from lakegen.ontology.explain import explain_concepts
     onto = parse_ontology(ONTOLOGIES / "toy_restriction.ttl")
-    bond = next(d for d in explain_concepts(onto) if d.label == "Bond")
+    cfg = BuildConfig(subclass_strategy="duplicate")
+    bond = next(d for d in explain_concepts(onto, cfg) if d.label == "Bond")
     assert bond.inherited_from.get("ISIN") == "Instrument"
 
 
@@ -130,3 +132,56 @@ def test_merged_concept_leaves_no_dangling_reference():
     assert "invoiceTotal" not in schema["Invoice"].column_names
     for r in schema.references:
         assert r.parent_table in schema.tables
+
+
+@pytest.mark.parametrize("path", FILES, ids=_ids(FILES))
+def test_build_is_deterministic(path):
+    onto = parse_ontology(path)
+    a = build_schemata(onto).to_dict()
+    b = build_schemata(parse_ontology(path)).to_dict()
+    assert a == b
+
+
+@pytest.mark.parametrize("path", FILES, ids=_ids(FILES))
+def test_every_column_traces_to_a_declared_property(path):
+    onto = parse_ontology(path)
+    schema = build_schemata(onto)
+    known = set(onto.data_properties) | set(onto.object_properties)
+    for table in schema.tables.values():
+        for col in table.columns:
+            if col.is_primary_key or col.semantic_type is None:
+                continue
+            if col.semantic_type.endswith("#id") or col.semantic_type == "rdfs:subClassOf":
+                continue
+            assert col.semantic_type in known, f"{table.name}.{col.name}"
+
+
+@pytest.mark.parametrize("path", FILES, ids=_ids(FILES))
+def test_every_table_traces_to_a_concept(path):
+    onto = parse_ontology(path)
+    schema = build_schemata(onto)
+    for table in schema.tables.values():
+        assert table.source_concepts
+        for concept in table.source_concepts:
+            assert concept in onto.concepts
+
+
+def test_deprecated_concepts_are_excluded():
+    onto = parse_ontology(ONTOLOGIES / "toy_deprecated.ttl")
+    schema = build_schemata(onto)
+    assert "Old Instrument" not in schema.tables
+    assert any(c.endswith("#OldInstrument") for c in schema.dropped_concepts)
+    kept = build_schemata(onto, BuildConfig(exclude_deprecated=False))
+    assert "Old Instrument" in kept.tables
+
+
+def test_cycles_are_detected():
+    from lakegen.ontology.audit import dependency_cycles
+    schema = build_schemata(parse_ontology(ONTOLOGIES / "toy_cyclic.ttl"))
+    cycles = dependency_cycles(schema)
+    assert cycles and {"Account", "Organization"} == set(cycles[0])
+
+
+def test_acyclic_ontology_has_no_cycles():
+    from lakegen.ontology.audit import dependency_cycles
+    assert dependency_cycles(build_schemata(parse_ontology(ONTOLOGIES / "toy_paper_fig1.ttl"))) == []
