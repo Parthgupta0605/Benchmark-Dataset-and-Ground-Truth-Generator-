@@ -52,8 +52,8 @@ def explain_concepts(onto: Ontology, cfg: BuildConfig | None = None) -> list[Con
             outcome = "merged"
             reason = (
                 f"only {len(props)} data properties (< min_data_properties="
-                f"{cfg.min_data_properties}); exactly one functional host: "
-                f"{onto.concepts[merged[iri]].label}"
+                f"{cfg.min_data_properties}); inlined into "
+                + ", ".join(onto.concepts[h].label for h in merged[iri])
             )
         elif iri in dropped:
             outcome = "dropped"

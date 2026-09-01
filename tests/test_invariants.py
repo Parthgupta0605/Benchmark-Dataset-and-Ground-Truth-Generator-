@@ -11,9 +11,11 @@ ONTOLOGIES = Path(__file__).resolve().parents[1] / "ontologies"
 FILES = sorted(ONTOLOGIES.glob("*.ttl"))
 
 CONFIGS = [
-    BuildConfig(min_data_properties=mp, merge_sparse_concepts=ms,
+    BuildConfig(min_data_properties=mp, merge_strategy=ms,
                 promote_unmergeable=pu, inherit_properties=ip)
-    for mp, ms, pu, ip in itertools.product([1, 2, 3], [True, False], [True, False], [True, False])
+    for mp, ms, pu, ip in itertools.product(
+        [1, 2, 3], ["single", "all", "never"], [True, False], [True, False]
+    )
 ]
 
 
@@ -33,9 +35,10 @@ def test_invariants_hold_for_every_config(path, cfg):
 def test_every_concept_is_used_or_dropped_exactly_once(path):
     onto = parse_ontology(path)
     schema = build_schemata(onto)
-    placed = [c for t in schema.tables.values() for c in t.source_concepts]
-    assert len(placed) == len(set(placed))
-    accounted = set(placed) | set(schema.dropped_concepts)
+    owners = [t.source_concepts[0] for t in schema.tables.values() if t.source_concepts]
+    assert len(owners) == len(set(owners))
+    placed = {c for t in schema.tables.values() for c in t.source_concepts}
+    accounted = placed | set(schema.dropped_concepts)
     assert accounted == set(onto.concepts)
 
 
@@ -107,3 +110,23 @@ def test_explain_records_inheritance_source():
     onto = parse_ontology(ONTOLOGIES / "toy_restriction.ttl")
     bond = next(d for d in explain_concepts(onto) if d.label == "Bond")
     assert bond.inherited_from.get("ISIN") == "Instrument"
+
+
+def test_merge_all_duplicates_into_every_host():
+    onto = parse_ontology(ONTOLOGIES / "toy_merge_direction.ttl")
+    schema = build_schemata(onto, BuildConfig(merge_strategy="all"))
+    assert "Monetary Amount" not in schema.tables
+    assert "Amount" in schema["Invoice"].column_names
+    assert "Amount" in schema["Payment"].column_names
+    a = schema["Invoice"].column("Amount").semantic_type
+    b = schema["Payment"].column("Amount").semantic_type
+    assert a == b and a.endswith("#amount")
+
+
+def test_merged_concept_leaves_no_dangling_reference():
+    onto = parse_ontology(ONTOLOGIES / "toy_merge_direction.ttl")
+    schema = build_schemata(onto, BuildConfig(merge_strategy="all"))
+    assert "paymentTotal" not in schema["Payment"].column_names
+    assert "invoiceTotal" not in schema["Invoice"].column_names
+    for r in schema.references:
+        assert r.parent_table in schema.tables

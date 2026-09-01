@@ -25,7 +25,7 @@ def main() -> int:
     ap.add_argument("--outcome", choices=["table", "merged", "dropped", "promoted"])
     ap.add_argument("--min-data-properties", type=int, default=2)
     ap.add_argument("--no-inherit", action="store_true")
-    ap.add_argument("--no-merge", action="store_true")
+    ap.add_argument("--merge", choices=["single","all","never"], default="single")
     ap.add_argument("--no-promote", action="store_true")
     ap.add_argument("--limit", type=int, default=0)
     args = ap.parse_args()
@@ -45,7 +45,7 @@ def main() -> int:
     cfg = BuildConfig(
         min_data_properties=args.min_data_properties,
         inherit_properties=not args.no_inherit,
-        merge_sparse_concepts=not args.no_merge,
+        merge_strategy=args.merge,
         promote_unmergeable=not args.no_promote,
     )
     schema = build_schemata(onto, cfg)

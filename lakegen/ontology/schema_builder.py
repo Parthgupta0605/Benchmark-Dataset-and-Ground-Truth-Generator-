@@ -13,18 +13,20 @@ class BuildConfig:
     id_column: str = "ID"
     id_dtype: str = "xsd:integer"
     inherit_properties: bool = True
-    merge_sparse_concepts: bool = True
+    merge_strategy: str = "single"
     promote_unmergeable: bool = True
 
 
-def _table_concepts(onto: Ontology, cfg: BuildConfig) -> tuple[list[str], dict[str, str], list[str]]:
+def _table_concepts(
+    onto: Ontology, cfg: BuildConfig
+) -> tuple[list[str], dict[str, list[str]], list[str]]:
     rich, sparse = [], []
     for iri in onto.concepts:
         n = len(onto.data_properties_of(iri, cfg.inherit_properties))
         (rich if n >= cfg.min_data_properties else sparse).append(iri)
 
     rich_set = set(rich)
-    merged: dict[str, str] = {}
+    merged: dict[str, list[str]] = {}
     dropped: list[str] = []
     promoted: list[str] = []
 
@@ -33,8 +35,10 @@ def _table_concepts(onto: Ontology, cfg: BuildConfig) -> tuple[list[str], dict[s
             dropped.append(iri)
             continue
         hosts = _merge_hosts(onto, iri, rich_set)
-        if len(hosts) == 1 and cfg.merge_sparse_concepts:
-            merged[iri] = hosts[0]
+        if cfg.merge_strategy == "all" and hosts:
+            merged[iri] = hosts
+        elif cfg.merge_strategy == "single" and len(hosts) == 1:
+            merged[iri] = hosts
         elif cfg.promote_unmergeable:
             promoted.append(iri)
         else:
@@ -86,9 +90,10 @@ def build_schemata(onto: Ontology, cfg: BuildConfig | None = None) -> SchemaSet:
         table_of[iri] = name
         schema.add(TableSchema(name=name, source_concepts=[iri]))
 
-    for concept_iri, host_iri in merged.items():
-        table_of[concept_iri] = table_of[host_iri]
-        schema[table_of[host_iri]].source_concepts.append(concept_iri)
+    for concept_iri, host_iris in merged.items():
+        table_of[concept_iri] = table_of[host_iris[0]]
+        for host_iri in host_iris:
+            schema[table_of[host_iri]].source_concepts.append(concept_iri)
 
     for iri in rich:
         table = schema[table_of[iri]]
@@ -122,6 +127,8 @@ def build_schemata(onto: Ontology, cfg: BuildConfig | None = None) -> SchemaSet:
     for prop in sorted(onto.object_properties.values(), key=lambda p: p.iri):
         for domain_iri in prop.domains:
             for range_iri in prop.ranges:
+                if domain_iri in merged or range_iri in merged:
+                    continue
                 ref = _reference_for(prop, domain_iri, range_iri, onto, table_of)
                 if ref is None or ref in seen:
                     continue

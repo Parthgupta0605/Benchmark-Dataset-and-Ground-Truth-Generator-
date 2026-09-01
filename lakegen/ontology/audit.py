@@ -98,18 +98,24 @@ def check_invariants(schema: SchemaSet) -> list[Violation]:
                 )
             )
 
-    merged = defaultdict(list)
+    primary = defaultdict(list)
+    seen_concepts = set()
     for table in schema.tables.values():
-        for concept in table.source_concepts:
-            merged[concept].append(table.name)
-    for concept, tables in merged.items():
+        for i, concept in enumerate(table.source_concepts):
+            seen_concepts.add(concept)
+            if i == 0:
+                primary[concept].append(table.name)
+    for concept, tables in primary.items():
         if len(tables) > 1:
             v.append(
-                Violation("concept_in_one_table", f"{concept} appears in {', '.join(sorted(tables))}")
+                Violation(
+                    "concept_owns_one_table",
+                    f"{concept} is the primary concept of {', '.join(sorted(tables))}",
+                )
             )
 
     dropped = set(schema.dropped_concepts)
-    for concept in merged:
+    for concept in seen_concepts:
         if concept in dropped:
             v.append(Violation("dropped_not_used", f"{concept} is both dropped and used"))
 

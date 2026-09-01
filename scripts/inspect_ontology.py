@@ -21,7 +21,7 @@ def main() -> int:
     ap.add_argument("--format", default=None)
     ap.add_argument("--min-data-properties", type=int, default=2)
     ap.add_argument("--no-inherit", action="store_true")
-    ap.add_argument("--no-merge", action="store_true")
+    ap.add_argument("--merge", choices=["single","all","never"], default="single")
     ap.add_argument("--no-promote", action="store_true")
     ap.add_argument("--imports", metavar="ROOT",
                     help="follow owl:imports, resolving IRIs against ontology files under ROOT")
@@ -71,7 +71,7 @@ def main() -> int:
     cfg = BuildConfig(
         min_data_properties=args.min_data_properties,
         inherit_properties=not args.no_inherit,
-        merge_sparse_concepts=not args.no_merge,
+        merge_strategy=args.merge,
         promote_unmergeable=not args.no_promote,
     )
     schema = build_schemata(onto, cfg)
