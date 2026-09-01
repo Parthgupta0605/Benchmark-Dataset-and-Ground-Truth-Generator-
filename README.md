@@ -3,7 +3,8 @@
 Reimplementation of *LAKEGEN: A LLM-based Tabular Corpus Generator for Evaluating
 Dataset Discovery in Data Lakes* (Dai et al., arXiv:2507.04687v2).
 
-See [`PLAN.md`](PLAN.md) for the phase-by-phase plan and status board.
+See [`PLAN.md`](PLAN.md) for the phase-by-phase plan and status board, and
+[`SETUP.md`](SETUP.md) for installation and where the real ontologies come from.
 
 ## Current state
 
