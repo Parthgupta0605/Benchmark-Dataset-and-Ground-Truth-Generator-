@@ -97,12 +97,23 @@ So "setting up OWL" means two separate things:
 python -c "import rdflib; print(rdflib.__version__)"
 ```
 
-It auto-detects the format from the file extension. If detection fails, pass it
-explicitly:
+It auto-detects the format from the file extension, which works for everything in
+`ontologies/`:
 
 ```bash
-python scripts/inspect_ontology.py some_file.owl --format xml
+python scripts/inspect_ontology.py ontologies/toy_paper_fig1.ttl
 ```
+
+Detection occasionally fails on FIBO's `.rdf` and `.owl` files. Pass the
+serialisation explicitly when that happens — substitute your own path for
+`YOUR_FILE` here, it is not a real file:
+
+```bash
+python scripts/inspect_ontology.py YOUR_FILE.owl --format xml
+```
+
+All paths are resolved relative to your current directory, so run these from the
+repo root — the directory containing `pyproject.toml`.
 
 `rdflib` parses but does not *reason* — it will not infer that a `Bond` is an
 `Instrument` unless the triple is stated. We do our own inheritance walk in

@@ -5,7 +5,8 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
 
 from lakegen.core.naming import local_name
 from lakegen.ontology.parser import parse_ontology
@@ -22,7 +23,26 @@ def main() -> int:
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
 
-    onto = parse_ontology(args.ontology, args.format)
+    path = Path(args.ontology)
+    if not path.exists():
+        print(f"error: no such file: {path.resolve()}", file=sys.stderr)
+        print(f"       looked relative to: {Path.cwd()}", file=sys.stderr)
+        available = sorted(p.name for p in (REPO / "ontologies").glob("*.ttl"))
+        if available:
+            print(f"\nontologies bundled with the repo: {', '.join(available)}", file=sys.stderr)
+            print(f"  python scripts/inspect_ontology.py ontologies/{available[0]}", file=sys.stderr)
+        return 2
+    if path.is_dir():
+        print(f"error: {path} is a directory; pass a single ontology file", file=sys.stderr)
+        return 2
+
+    try:
+        onto = parse_ontology(path, args.format)
+    except Exception as exc:
+        print(f"error: could not parse {path}: {exc}", file=sys.stderr)
+        print("       try passing the serialisation explicitly, e.g. --format xml", file=sys.stderr)
+        return 2
+
     print(f"concepts           {len(onto.concepts)}")
     print(f"data properties    {len(onto.data_properties)}")
     print(f"object properties  {len(onto.object_properties)}")

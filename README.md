@@ -23,7 +23,15 @@ pytest -q
 ```bash
 python scripts/inspect_ontology.py ontologies/toy_paper_fig1.ttl
 python scripts/inspect_ontology.py ontologies/toy_sparse.ttl --min-data-properties 1
-python scripts/inspect_ontology.py <fibo-module>.rdf --verbose --save schema.json
+```
+
+Run from the repo root; paths are relative to your working directory. Once you have
+fetched FIBO (see `SETUP.md`), swap in a real module path:
+
+```bash
+python scripts/inspect_ontology.py \
+    ontologies/fibo/FBC/FinancialInstruments/FinancialInstruments.rdf \
+    --format xml --verbose --save schema.json
 ```
 
 ## Layout
