@@ -81,3 +81,29 @@ def test_intersection_domain_does_not_over_attach():
     onto = parse_ontology(ONTOLOGIES / "toy_merge_direction.ttl")
     ns = "http://example.org/toy-merge#"
     assert onto.data_properties[ns + "restrictedProp"].domains == []
+
+
+def test_explain_covers_every_concept():
+    from lakegen.ontology.explain import explain_concepts
+    onto = parse_ontology(ONTOLOGIES / "toy_merge_direction.ttl")
+    decisions = explain_concepts(onto)
+    assert {d.iri for d in decisions} == set(onto.concepts)
+
+
+def test_explain_agrees_with_builder():
+    from lakegen.ontology.explain import explain_concepts
+    for path in FILES:
+        onto = parse_ontology(path)
+        schema = build_schemata(onto)
+        for d in explain_concepts(onto):
+            if d.outcome == "dropped":
+                assert d.table is None, f"{d.label} dropped but placed in {d.table}"
+            else:
+                assert d.table in schema.tables, f"{d.label} -> {d.table}"
+
+
+def test_explain_records_inheritance_source():
+    from lakegen.ontology.explain import explain_concepts
+    onto = parse_ontology(ONTOLOGIES / "toy_restriction.ttl")
+    bond = next(d for d in explain_concepts(onto) if d.label == "Bond")
+    assert bond.inherited_from.get("ISIN") == "Instrument"
