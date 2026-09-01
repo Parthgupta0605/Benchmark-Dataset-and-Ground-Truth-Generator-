@@ -312,6 +312,63 @@ In this order, each a superset of the last:
 
 ---
 
+## Decided
+
+### Schema shape is an experimental variable, not something to optimise
+
+We measure matcher accuracy, not runtime, so normalising for efficiency is
+irrelevant and there is no "one true schema" to chase. But shape is not free:
+
+- It *is* the ground truth. Which columns exist decides which pairs are joinable.
+- It sets difficulty. A corpus of 2-column tables is a different benchmark from
+  one with 4.62 columns, so our Table 3-6 numbers are only comparable to the
+  paper's if the shape is roughly comparable.
+- Similarity Flooding matches on the schema *graph* — the reference topology is
+  literally its input, so changing FK placement changes its score directly.
+
+Conclusion: stop hunting for the ideal schema. Fix a defensible shape, record it,
+and treat deviations from the paper's Table 2 statistics as a known confound
+rather than a bug.
+
+### `merge_strategy` stays `single`, because of generation, not aesthetics
+
+`merge_strategy="all"` (inlining a value object into every host) produces nicer
+table shapes and creates a shared-semantic-type join between the hosts. It is still
+wrong, for a reason that only shows up in Phase 3:
+
+```
+merge=all   FK edges: {('Person','Postal Address')}
+            asserted join: ['Invoice','Payment'] <- amount
+            overlap enforced by an FK edge?  False
+```
+
+Duplication deletes the Monetary Amount table and with it both FK edges. The
+Invoice-Payment join is then asserted in the ground truth but absent from the
+dependency graph, so Algorithm 1 never orders the two tables relative to each other
+and nothing passes values between them. The LLM generates two unrelated sets of
+amounts and the "exact join" has empty intersection.
+
+Under `single`, both tables reference Monetary Amount, Algorithm 1 generates it
+first, and its values flow into both prompts. Overlap holds by construction.
+
+`all` remains available behind `--merge all` for comparison; it is not the default.
+
+### Enforced vs asserted joins
+
+Generalising the above — the ground truth has two kinds of entry, and only one is
+trustworthy without extra work:
+
+- **Enforced**: backed by an FK edge, so Algorithm 1 passes parent values into the
+  child prompt. Overlap guaranteed by construction.
+- **Asserted**: two columns share a semantic type but no FK edge connects them.
+  Overlap only if the LLM happens to coincide. Currently unverified.
+
+All 2201 candidate join pairs on FIBO are asserted, none enforced. Phase 4 must
+either add an enforcing edge for each asserted join (which densifies the dependency
+graph and makes Phase 2's cycle handling more important) or verify overlap after
+generation and drop the pairs that come up empty. Emitting asserted joins as ground
+truth without either step puts false positives in the benchmark.
+
 ## Open decisions
 
 Settle explicitly; each one changes our numbers.
@@ -325,7 +382,16 @@ Settle explicitly; each one changes our numbers.
    Fix an order.
 4. **Whether an exact join survives value perturbation on both sides.** Perturbing
    both independently may leave the pair neither exact nor reliably semantic.
-5. **Negative pairs.** The paper reports precision but never defines the candidate
+5. **Natural keys vs synthetic IDs.** Figure 3's prompt points foreign keys at data
+   columns — "comes from the 'Account Number' of table 'Financial Service Account'",
+   "'Legal Name' of table 'Listed Security'" — and §3.2 calls Legal Name the primary
+   key. But §3.1 and Figure 1 point `listedBy` at `Organization.id`. The paper is
+   inconsistent; our code follows Figure 1 and synthesises integer IDs. This matters:
+   joins on synthetic integers are trivially recoverable by value overlap, so COMA and
+   Jaccard-Levenshtein would score higher on our corpus than on one keyed by legal
+   names and account numbers. Decide before Phase 3, since it changes what the
+   generation prompt must carry.
+6. **Negative pairs.** The paper reports precision but never defines the candidate
    space. Assume all cross-table column pairs are candidates and everything not in
    ground truth is negative — note this makes precision very sensitive to corpus size.
 
