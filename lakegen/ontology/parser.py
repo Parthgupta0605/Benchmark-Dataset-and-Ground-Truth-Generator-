@@ -68,17 +68,18 @@ def _label(graph: Graph, node: URIRef) -> str:
     return humanize(local_name(str(node)))
 
 
-def _class_iris(graph: Graph, node) -> list[str]:
+def _class_iris(graph: Graph, node, expand_intersection: bool = False) -> list[str]:
     if isinstance(node, URIRef):
         return [str(node)]
     out: list[str] = []
     if isinstance(node, BNode):
         for collection in graph.objects(node, OWL.unionOf):
             for item in graph.items(collection):
-                out.extend(_class_iris(graph, item))
-        for collection in graph.objects(node, OWL.intersectionOf):
-            for item in graph.items(collection):
-                out.extend(_class_iris(graph, item))
+                out.extend(_class_iris(graph, item, expand_intersection))
+        if expand_intersection:
+            for collection in graph.objects(node, OWL.intersectionOf):
+                for item in graph.items(collection):
+                    out.extend(_class_iris(graph, item, expand_intersection))
     return out
 
 
@@ -121,7 +122,7 @@ def _restriction_ranges(graph: Graph, prop_iri: str) -> list[str]:
     for restriction in graph.subjects(OWL.onProperty, prop):
         for pred in (OWL.someValuesFrom, OWL.allValuesFrom, OWL.onClass, OWL.onDataRange):
             for target in graph.objects(restriction, pred):
-                for iri in _class_iris(graph, target):
+                for iri in _class_iris(graph, target, expand_intersection=True):
                     if iri not in out:
                         out.append(iri)
                 if isinstance(target, URIRef) and str(target) not in out:

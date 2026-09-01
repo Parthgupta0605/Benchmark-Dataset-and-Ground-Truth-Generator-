@@ -13,7 +13,8 @@ class BuildConfig:
     id_column: str = "ID"
     id_dtype: str = "xsd:integer"
     inherit_properties: bool = True
-    orphan_table: str | None = None
+    merge_sparse_concepts: bool = True
+    promote_unmergeable: bool = True
 
 
 def _table_concepts(onto: Ontology, cfg: BuildConfig) -> tuple[list[str], dict[str, str], list[str]]:
@@ -25,43 +26,33 @@ def _table_concepts(onto: Ontology, cfg: BuildConfig) -> tuple[list[str], dict[s
     rich_set = set(rich)
     merged: dict[str, str] = {}
     dropped: list[str] = []
+    promoted: list[str] = []
 
     for iri in sparse:
         if not onto.data_properties_of(iri, cfg.inherit_properties):
             dropped.append(iri)
             continue
-        host = _merge_host(onto, iri, rich_set)
-        if host is not None:
-            merged[iri] = host
+        hosts = _merge_hosts(onto, iri, rich_set)
+        if len(hosts) == 1 and cfg.merge_sparse_concepts:
+            merged[iri] = hosts[0]
+        elif cfg.promote_unmergeable:
+            promoted.append(iri)
         else:
             dropped.append(iri)
 
+    rich.extend(promoted)
     return sorted(rich, key=lambda i: onto.concepts[i].label), merged, dropped
 
 
-def _merge_host(onto: Ontology, concept_iri: str, rich: set[str]) -> str | None:
-    incoming = [
-        d
-        for p in onto.object_properties.values()
-        if concept_iri in p.ranges
-        for d in p.domains
-        if d in rich
-    ]
-    if incoming:
-        return sorted(incoming, key=lambda i: onto.concepts[i].label)[0]
-    outgoing = [
-        r
-        for p in onto.object_properties.values()
-        if concept_iri in p.domains
-        for r in p.ranges
-        if r in rich
-    ]
-    if outgoing:
-        return sorted(outgoing, key=lambda i: onto.concepts[i].label)[0]
-    for parent in onto.ancestors(concept_iri):
-        if parent in rich:
-            return parent
-    return None
+def _merge_hosts(onto: Ontology, concept_iri: str, rich: set[str]) -> list[str]:
+    hosts: set[str] = set()
+    for prop in onto.object_properties.values():
+        if concept_iri not in prop.ranges or not prop.functional:
+            continue
+        for domain_iri in prop.domains:
+            if domain_iri in rich and domain_iri != concept_iri:
+                hosts.add(domain_iri)
+    return sorted(hosts, key=lambda i: onto.concepts[i].label)
 
 
 def _reference_for(

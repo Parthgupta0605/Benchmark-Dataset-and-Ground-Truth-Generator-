@@ -1,0 +1,83 @@
+import itertools
+from pathlib import Path
+
+import pytest
+
+from lakegen.ontology.audit import audit, check_invariants
+from lakegen.ontology.parser import parse_ontology
+from lakegen.ontology.schema_builder import BuildConfig, build_schemata
+
+ONTOLOGIES = Path(__file__).resolve().parents[1] / "ontologies"
+FILES = sorted(ONTOLOGIES.glob("*.ttl"))
+
+CONFIGS = [
+    BuildConfig(min_data_properties=mp, merge_sparse_concepts=ms,
+                promote_unmergeable=pu, inherit_properties=ip)
+    for mp, ms, pu, ip in itertools.product([1, 2, 3], [True, False], [True, False], [True, False])
+]
+
+
+def _ids(files):
+    return [f.stem for f in files]
+
+
+@pytest.mark.parametrize("path", FILES, ids=_ids(FILES))
+@pytest.mark.parametrize("cfg", CONFIGS, ids=range(len(CONFIGS)))
+def test_invariants_hold_for_every_config(path, cfg):
+    schema = build_schemata(parse_ontology(path), cfg)
+    violations = check_invariants(schema)
+    assert not violations, "\n".join(str(v) for v in violations)
+
+
+@pytest.mark.parametrize("path", FILES, ids=_ids(FILES))
+def test_every_concept_is_used_or_dropped_exactly_once(path):
+    onto = parse_ontology(path)
+    schema = build_schemata(onto)
+    placed = [c for t in schema.tables.values() for c in t.source_concepts]
+    assert len(placed) == len(set(placed))
+    accounted = set(placed) | set(schema.dropped_concepts)
+    assert accounted == set(onto.concepts)
+
+
+@pytest.mark.parametrize("path", FILES, ids=_ids(FILES))
+def test_no_column_shares_a_name_with_a_different_semantic_type(path):
+    schema = build_schemata(parse_ontology(path))
+    for table in schema.tables.values():
+        seen = {}
+        for col in table.columns:
+            assert col.name not in seen
+            seen[col.name] = col.semantic_type
+
+
+@pytest.mark.parametrize("path", FILES, ids=_ids(FILES))
+def test_audit_reports_no_violations(path):
+    onto = parse_ontology(path)
+    result = audit(build_schemata(onto), len(onto.concepts))
+    assert result.ok, result.report()
+
+
+def test_merge_never_crosses_an_unrelated_concept():
+    onto = parse_ontology(ONTOLOGIES / "toy_merge_direction.ttl")
+    schema = build_schemata(onto)
+    assert "Person" in schema.tables
+    address = schema["Postal Address"]
+    assert not any(c.name == "Gender" for c in address.columns)
+
+
+def test_sparse_concept_with_two_hosts_is_not_merged_arbitrarily():
+    onto = parse_ontology(ONTOLOGIES / "toy_merge_direction.ttl")
+    schema = build_schemata(onto)
+    assert "Monetary Amount" in schema.tables
+
+
+def test_promote_disabled_drops_instead_of_promoting():
+    onto = parse_ontology(ONTOLOGIES / "toy_merge_direction.ttl")
+    schema = build_schemata(onto, BuildConfig(promote_unmergeable=False))
+    assert "Monetary Amount" not in schema.tables
+    assert any(c.endswith("#MonetaryAmount") for c in schema.dropped_concepts)
+
+
+def test_intersection_domain_does_not_over_attach():
+    onto = parse_ontology(ONTOLOGIES / "toy_merge_direction.ttl")
+    ns = "http://example.org/toy-merge#"
+    assert onto.data_properties[ns + "restrictedProp"].domains == []

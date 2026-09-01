@@ -1,0 +1,50 @@
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix :     <http://example.org/toy-merge#> .
+
+<http://example.org/toy-merge> a owl:Ontology ;
+    rdfs:comment "Regression cases distilled from real FIBO. Person must not be folded into Postal Address just because Person has an address; Monetary Amount has two candidate hosts and must not be merged into an arbitrary one; an intersectionOf domain must not attach the property to every member." .
+
+:Person        a owl:Class ; rdfs:label "Person" .
+:PostalAddress a owl:Class ; rdfs:label "Postal Address" .
+:Invoice       a owl:Class ; rdfs:label "Invoice" .
+:Payment       a owl:Class ; rdfs:label "Payment" .
+:MonetaryAmount a owl:Class ; rdfs:label "Monetary Amount" .
+
+:gender a owl:DatatypeProperty ;
+    rdfs:label "Gender" ; rdfs:domain :Person ; rdfs:range xsd:string .
+
+:addressLine1 a owl:DatatypeProperty ;
+    rdfs:label "Address Line 1" ; rdfs:domain :PostalAddress ; rdfs:range xsd:string .
+:postalCode a owl:DatatypeProperty ;
+    rdfs:label "Postal Code" ; rdfs:domain :PostalAddress ; rdfs:range xsd:string .
+:city a owl:DatatypeProperty ;
+    rdfs:label "City" ; rdfs:domain :PostalAddress ; rdfs:range xsd:string .
+
+:invoiceNumber a owl:DatatypeProperty ;
+    rdfs:label "Invoice Number" ; rdfs:domain :Invoice ; rdfs:range xsd:string .
+:invoiceDate a owl:DatatypeProperty ;
+    rdfs:label "Invoice Date" ; rdfs:domain :Invoice ; rdfs:range xsd:date .
+
+:paymentDate a owl:DatatypeProperty ;
+    rdfs:label "Payment Date" ; rdfs:domain :Payment ; rdfs:range xsd:date .
+:paymentMethod a owl:DatatypeProperty ;
+    rdfs:label "Payment Method" ; rdfs:domain :Payment ; rdfs:range xsd:string .
+
+:amount a owl:DatatypeProperty ;
+    rdfs:label "Amount" ; rdfs:domain :MonetaryAmount ; rdfs:range xsd:decimal .
+
+:restrictedProp a owl:DatatypeProperty ;
+    rdfs:label "Restricted Prop" ;
+    rdfs:domain [ a owl:Class ; owl:intersectionOf ( :Person :Invoice ) ] ;
+    rdfs:range xsd:string .
+
+:hasAddress a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "hasAddress" ; rdfs:domain :Person ; rdfs:range :PostalAddress .
+
+:invoiceTotal a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "invoiceTotal" ; rdfs:domain :Invoice ; rdfs:range :MonetaryAmount .
+
+:paymentTotal a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "paymentTotal" ; rdfs:domain :Payment ; rdfs:range :MonetaryAmount .

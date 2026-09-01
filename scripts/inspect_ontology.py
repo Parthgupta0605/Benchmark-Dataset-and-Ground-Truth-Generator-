@@ -9,7 +9,9 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from lakegen.core.naming import local_name
-from lakegen.ontology.parser import parse_ontology
+from lakegen.ontology.audit import audit
+from lakegen.ontology.loader import build_catalog, load_with_imports
+from lakegen.ontology.parser import build_ontology, parse_ontology
 from lakegen.ontology.schema_builder import BuildConfig, build_schemata
 
 
@@ -19,6 +21,12 @@ def main() -> int:
     ap.add_argument("--format", default=None)
     ap.add_argument("--min-data-properties", type=int, default=2)
     ap.add_argument("--no-inherit", action="store_true")
+    ap.add_argument("--no-merge", action="store_true")
+    ap.add_argument("--no-promote", action="store_true")
+    ap.add_argument("--imports", metavar="ROOT",
+                    help="follow owl:imports, resolving IRIs against ontology files under ROOT")
+    ap.add_argument("--audit", action="store_true", help="print quality metrics and invariant checks")
+    ap.add_argument("--quiet", action="store_true", help="suppress the per-table listing")
     ap.add_argument("--save", default=None)
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
@@ -37,7 +45,16 @@ def main() -> int:
         return 2
 
     try:
-        onto = parse_ontology(path, args.format)
+        if args.imports:
+            catalog = build_catalog(args.imports)
+            graph, load_report = load_with_imports(path, catalog, format=args.format)
+            print(f"import resolution  {load_report.summary()}")
+            if args.verbose:
+                for iri in load_report.unresolved[:20]:
+                    print(f"  ! unresolved import: {iri}")
+            onto = build_ontology(graph)
+        else:
+            onto = parse_ontology(path, args.format)
     except Exception as exc:
         print(f"error: could not parse {path}: {exc}", file=sys.stderr)
         print("       try passing the serialisation explicitly, e.g. --format xml", file=sys.stderr)
@@ -54,6 +71,8 @@ def main() -> int:
     cfg = BuildConfig(
         min_data_properties=args.min_data_properties,
         inherit_properties=not args.no_inherit,
+        merge_sparse_concepts=not args.no_merge,
+        promote_unmergeable=not args.no_promote,
     )
     schema = build_schemata(onto, cfg)
 
@@ -61,7 +80,11 @@ def main() -> int:
     print(f"references         {len(schema.references)}")
     print(f"dropped concepts   {len(schema.dropped_concepts)}\n")
 
-    for table in schema.tables.values():
+    if args.audit:
+        print(audit(schema, len(onto.concepts)).report())
+        print()
+
+    for table in ([] if args.quiet else schema.tables.values()):
         print(f"  {table.name}")
         for col in table.columns:
             flags = []

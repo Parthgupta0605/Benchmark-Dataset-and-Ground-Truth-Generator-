@@ -14,7 +14,8 @@ at FIBO / DrugBank / MIMIC. No LLM calls until the deterministic layers are gree
 | Phase | Description | Status |
 |---|---|---|
 | 0 | Scaffolding, core data model | done |
-| 1 | Ontology → table schemata (§3.1) | in progress |
+| 1 | Ontology → table schemata (§3.1) | done (deterministic layers) |
+| 1b | Import resolution, audit, real-ontology validation | done |
 | 2 | Dependency graph + generation order (Alg. 1) | not started |
 | 3 | LLM table-value generation (§3.2) | not started |
 | 4 | Base ground truth (§3.1) | not started |
@@ -89,6 +90,55 @@ Corpora get regenerated dozens of times; the healthcare corpus alone is ~170k ce
 | 2 | `ontologies/toy_cyclic.ttl` | 3 | Cycle handling for Phase 2 |
 | 3 | `ontologies/toy_sparse.ttl` | 5 | Concept-merge rule |
 | 4 | FIBO module subset | ~20 | Real-world scale |
+
+### Findings from real FIBO (rung 4)
+
+Run: `python scripts/inspect_ontology.py <module>.rdf --format xml --imports ontologies/fibo --audit`
+
+Three bugs were found only by running real FIBO; toy ontologies had missed all of them.
+
+1. **`owl:imports` were not followed.** A FIBO module is ~400 triples with ~20
+   imports; the data properties live in the imported files. Result was 26 concepts →
+   **0 tables**. Fixed by `lakegen/ontology/loader.py`, which builds an IRI→path
+   catalog by scanning a local checkout and merges imports offline (FIBO's directory
+   layout mirrors its IRIs). 295 files catalogued in 0.3s.
+2. **Merge direction was inverted.** `_merge_host` folded a sparse concept into the
+   *range* of its own property, so `Person --hasAddress--> Postal Address` merged
+   **Person into the address table** — an address table with a `has gender` column,
+   plus bogus references like `commodity instrument.credit agreement ID -> currency`.
+   Now a concept only merges into a host that holds a **functional** property
+   pointing at it, and ambiguity (≥2 candidate hosts) blocks the merge entirely.
+3. **`owl:intersectionOf` domains over-attached.** A domain of `A ⊓ B` was attaching
+   the property to both A and B. Intersection domains are no longer expanded; union
+   still is.
+
+Regression cases for 2 and 3 are in `ontologies/toy_merge_direction.ttl`.
+
+### Open problem: raw FIBO is not usable as a corpus without curation
+
+Structural invariants hold, but the shape is wrong against Table 2 of the paper
+(20 base tables, 4.62 avg columns):
+
+| min_props | promote | inherit | tables | refs | avg cols | orphans | join pairs |
+|---|---|---|---|---|---|---|---|
+| 2 | yes | yes | 176 | 30 | 2.64 | 150 | 2201 |
+| 2 | yes | no | 46 | 9 | 2.52 | 36 | 16 |
+| 2 | no | yes | 60 | 3 | 3.43 | 56 | 638 |
+| 3 | no | yes | 13 | 0 | 4.77 | 13 | 81 |
+
+Two things to decide before Phase 4:
+
+- **Inheritance inflates candidate joins ~137×** (2201 → 16 when disabled). Booleans
+  like `is negotiable` are inherited into every subclass of `financial instrument`,
+  so dozens of tables share a semantic type and become "joinable". These are
+  technically correct and practically worthless as ground truth.
+- **Column count and connectivity trade off against each other.** Settings that give
+  paper-like column counts (4.77) leave every table an orphan with zero references,
+  so there is nothing to join.
+
+The paper hand-picked 20 base tables and never says how. Our conclusion: rung 4 needs
+an explicit **curation step** — a hand-written allowlist of concepts per domain —
+rather than a config sweep. The audit metrics are the tool for choosing that list.
 
 ### Known blocker
 
