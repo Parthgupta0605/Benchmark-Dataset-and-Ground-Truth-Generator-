@@ -36,6 +36,7 @@ lakegen/perturb/      phase 5-6: semantic and mechanical perturbations
 lakegen/evaluate/     phase 8: matcher harness
 ontologies/           hand-written toy ontologies used as the validation ladder
 corpora/              generated output (gitignored)
+conftest.py           puts the repo root on sys.path so bare `pytest` works uninstalled
 ```
 
 ## Validation ladder

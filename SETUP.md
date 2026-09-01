@@ -39,6 +39,39 @@ pip install -r requirements.txt
 pytest -q                          # expect 28 passed
 ```
 
+If you plan to import `lakegen` from scripts or notebooks outside the repo root,
+install it in editable mode instead. Either works; this one is cleaner:
+
+```bash
+pip install -e .
+```
+
+### If `pytest` picks the wrong interpreter
+
+A common WSL/conda situation: the shell prompt shows both `(.venv)` and `(base)`,
+and bare `pytest` resolves to conda's copy rather than the venv's. The traceback
+gives it away — it will name a path under `miniconda3/` instead of `.venv/`.
+
+Check and fix:
+
+```bash
+which pytest && which python     # both should be under .venv/bin
+pip install pytest               # installs it into the active venv
+```
+
+Or sidestep it entirely by always going through the venv's interpreter:
+
+```bash
+python -m pytest -q
+```
+
+If you do not want conda's base environment auto-activating in every shell:
+
+```bash
+conda config --set auto_activate_base false
+```
+
+
 ## 3. "Installing OWL"
 
 There is nothing called OWL to install. OWL (Web Ontology Language) is a W3C
