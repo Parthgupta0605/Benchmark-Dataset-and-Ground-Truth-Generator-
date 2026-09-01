@@ -1,0 +1,43 @@
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix :     <http://example.org/toy-sparse#> .
+
+<http://example.org/toy-sparse> a owl:Ontology ;
+    rdfs:comment "Exercises the section 3.1 rule that concepts with too few data properties are folded into a host table." .
+
+:SecuritiesTransaction a owl:Class ; rdfs:label "Securities Transaction" .
+:CurrencyName         a owl:Class ; rdfs:label "Currency Name" .
+:MonetaryAmount       a owl:Class ; rdfs:label "Monetary Amount" .
+:Counterparty         a owl:Class ; rdfs:label "Counterparty" .
+:Rumour               a owl:Class ; rdfs:label "Rumour" .
+
+:transactionType a owl:DatatypeProperty ;
+    rdfs:label "Type" ; rdfs:domain :SecuritiesTransaction ; rdfs:range xsd:string .
+
+:settlementDate a owl:DatatypeProperty ;
+    rdfs:label "Settlement Date" ; rdfs:domain :SecuritiesTransaction ; rdfs:range xsd:date .
+
+:count a owl:DatatypeProperty ;
+    rdfs:label "Count" ; rdfs:domain :SecuritiesTransaction ; rdfs:range xsd:integer .
+
+:currencyCode a owl:DatatypeProperty ;
+    rdfs:label "Currency" ; rdfs:domain :CurrencyName ; rdfs:range xsd:string .
+
+:amount a owl:DatatypeProperty ;
+    rdfs:label "Amount" ; rdfs:domain :MonetaryAmount ; rdfs:range xsd:decimal .
+
+:counterpartyName a owl:DatatypeProperty ;
+    rdfs:label "Counterparty Name" ; rdfs:domain :Counterparty ; rdfs:range xsd:string .
+
+:counterpartyLei a owl:DatatypeProperty ;
+    rdfs:label "LEI" ; rdfs:domain :Counterparty ; rdfs:range xsd:string .
+
+:denominatedIn a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "denominatedIn" ; rdfs:domain :SecuritiesTransaction ; rdfs:range :CurrencyName .
+
+:pricedAt a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "pricedAt" ; rdfs:domain :SecuritiesTransaction ; rdfs:range :MonetaryAmount .
+
+:executedWith a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "executedWith" ; rdfs:domain :SecuritiesTransaction ; rdfs:range :Counterparty .

@@ -1,0 +1,63 @@
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdf:  <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix :     <http://example.org/toy-fibo#> .
+
+<http://example.org/toy-fibo> a owl:Ontology ;
+    rdfs:comment "Hand-written subset of FIBO reproducing Figure 1 of the LAKEGEN paper." .
+
+:ListedSecurity a owl:Class ; rdfs:label "Listed Security" .
+:Organization   a owl:Class ; rdfs:label "Organization" .
+:PostalAddress  a owl:Class ; rdfs:label "Postal Address" .
+
+:tickerSymbol a owl:DatatypeProperty ;
+    rdfs:label "Ticker Symbol" ; rdfs:domain :ListedSecurity ; rdfs:range xsd:string .
+
+:legalName a owl:DatatypeProperty ;
+    rdfs:label "Legal Name" ; rdfs:domain :ListedSecurity ; rdfs:range xsd:string .
+
+:currency a owl:DatatypeProperty ;
+    rdfs:label "Currency" ; rdfs:domain :ListedSecurity ; rdfs:range xsd:string .
+
+:accountNumber a owl:DatatypeProperty ;
+    rdfs:label "Account Number" ; rdfs:domain :ListedSecurity ; rdfs:range xsd:string .
+
+:sector a owl:DatatypeProperty ;
+    rdfs:label "Sector" ;
+    rdfs:domain [ a owl:Class ; owl:unionOf ( :ListedSecurity :Organization ) ] ;
+    rdfs:range xsd:string .
+
+:earnings a owl:DatatypeProperty ;
+    rdfs:label "Earnings" ; rdfs:domain :Organization ; rdfs:range xsd:decimal .
+
+:profit a owl:DatatypeProperty ;
+    rdfs:label "Profit" ; rdfs:domain :Organization ; rdfs:range xsd:decimal .
+
+:iban a owl:DatatypeProperty ;
+    rdfs:label "IBAN" ; rdfs:domain :Organization ; rdfs:range xsd:string .
+
+:addressLine1 a owl:DatatypeProperty ;
+    rdfs:label "Address Line 1" ; rdfs:domain :PostalAddress ; rdfs:range xsd:string .
+
+:addressLine2 a owl:DatatypeProperty ;
+    rdfs:label "Address Line 2" ; rdfs:domain :PostalAddress ; rdfs:range xsd:string .
+
+:zipcode a owl:DatatypeProperty ;
+    rdfs:label "Zipcode" ; rdfs:domain :PostalAddress ; rdfs:range xsd:string .
+
+:state a owl:DatatypeProperty ;
+    rdfs:label "State" ; rdfs:domain :PostalAddress ; rdfs:range xsd:string .
+
+:city a owl:DatatypeProperty ;
+    rdfs:label "City" ; rdfs:domain :PostalAddress ; rdfs:range xsd:string .
+
+:lists a owl:ObjectProperty ;
+    rdfs:label "lists" ; rdfs:domain :Organization ; rdfs:range :ListedSecurity .
+
+:listedBy a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "listedBy" ; owl:inverseOf :lists ;
+    rdfs:domain :ListedSecurity ; rdfs:range :Organization .
+
+:locatedIn a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "locatedIn" ; rdfs:domain :Organization ; rdfs:range :PostalAddress .

@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.env
+corpora/*/
+!corpora/.gitkeep
+.llm_cache/
+ontologies/fibo/
+ontologies/mimic/
+*.egg-info/

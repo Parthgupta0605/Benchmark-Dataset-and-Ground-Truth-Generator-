@@ -1,0 +1,35 @@
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix :     <http://example.org/toy-cyclic#> .
+
+<http://example.org/toy-cyclic> a owl:Ontology ;
+    rdfs:comment "Two mutually dependent concepts. Algorithm 1 as printed in the paper does not terminate on this input." .
+
+:Organization a owl:Class ; rdfs:label "Organization" .
+:Account      a owl:Class ; rdfs:label "Account" .
+:Branch       a owl:Class ; rdfs:label "Branch" .
+
+:orgName a owl:DatatypeProperty ;
+    rdfs:label "Legal Name" ; rdfs:domain :Organization ; rdfs:range xsd:string .
+:orgLei a owl:DatatypeProperty ;
+    rdfs:label "LEI" ; rdfs:domain :Organization ; rdfs:range xsd:string .
+
+:accountNumber a owl:DatatypeProperty ;
+    rdfs:label "Account Number" ; rdfs:domain :Account ; rdfs:range xsd:string .
+:accountBalance a owl:DatatypeProperty ;
+    rdfs:label "Balance" ; rdfs:domain :Account ; rdfs:range xsd:decimal .
+
+:branchName a owl:DatatypeProperty ;
+    rdfs:label "Branch Name" ; rdfs:domain :Branch ; rdfs:range xsd:string .
+:branchCity a owl:DatatypeProperty ;
+    rdfs:label "City" ; rdfs:domain :Branch ; rdfs:range xsd:string .
+
+:primaryAccount a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "primaryAccount" ; rdfs:domain :Organization ; rdfs:range :Account .
+
+:accountHolder a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "accountHolder" ; rdfs:domain :Account ; rdfs:range :Organization .
+
+:servicedBy a owl:ObjectProperty, owl:FunctionalProperty ;
+    rdfs:label "servicedBy" ; rdfs:domain :Account ; rdfs:range :Branch .

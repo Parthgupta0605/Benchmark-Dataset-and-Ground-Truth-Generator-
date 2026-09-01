@@ -1,0 +1,31 @@
+@prefix owl:  <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd:  <http://www.w3.org/2001/XMLSchema#> .
+@prefix :     <http://example.org/toy-restriction#> .
+
+<http://example.org/toy-restriction> a owl:Ontology ;
+    rdfs:comment "Properties attached via owl:Restriction rather than rdfs:domain, plus inheritance from a superclass. This is the dominant idiom in real FIBO." .
+
+:Instrument a owl:Class ; rdfs:label "Instrument" ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :isin ; owl:someValuesFrom xsd:string ] ,
+                    [ a owl:Restriction ; owl:onProperty :issueDate ; owl:someValuesFrom xsd:date ] .
+
+:Bond a owl:Class ; rdfs:label "Bond" ;
+    rdfs:subClassOf :Instrument ,
+                    [ a owl:Restriction ; owl:onProperty :couponRate ; owl:someValuesFrom xsd:decimal ] ,
+                    [ a owl:Restriction ; owl:onProperty :maturityDate ; owl:someValuesFrom xsd:date ] .
+
+:Issuer a owl:Class ; rdfs:label "Issuer" ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :issuerName ; owl:someValuesFrom xsd:string ] ,
+                    [ a owl:Restriction ; owl:onProperty :issuerCountry ; owl:someValuesFrom xsd:string ] .
+
+:isin          a owl:DatatypeProperty ; rdfs:label "ISIN" .
+:issueDate     a owl:DatatypeProperty ; rdfs:label "Issue Date" .
+:couponRate    a owl:DatatypeProperty ; rdfs:label "Coupon Rate" .
+:maturityDate  a owl:DatatypeProperty ; rdfs:label "Maturity Date" .
+:issuerName    a owl:DatatypeProperty ; rdfs:label "Issuer Name" .
+:issuerCountry a owl:DatatypeProperty ; rdfs:label "Country" .
+
+:issuedBy a owl:ObjectProperty ; rdfs:label "issuedBy" ;
+    rdfs:domain :Bond ; rdfs:range :Issuer ;
+    a owl:FunctionalProperty .
