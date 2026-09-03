@@ -3,76 +3,118 @@
 Reimplementation of *LAKEGEN: A LLM-based Tabular Corpus Generator for Evaluating
 Dataset Discovery in Data Lakes* (Dai et al., arXiv:2507.04687v2).
 
-See [`PLAN.md`](PLAN.md) for the phase-by-phase plan and status board, and
-[`SETUP.md`](SETUP.md) for installation and where the real ontologies come from.
+[`PLAN.md`](PLAN.md) is the living plan: phase status board, the finalised R1–R12
+conversion rules, the sanity-check tiers, and the open decisions.
 
-## Current state
-
-Phase 1 (ontology → table schemata, §3.1) is implemented and tested. The builder
-reproduces Figure 1 of the paper exactly from a hand-written FIBO subset.
+**Current state.** Phase 1 (ontology → table schemata, §3.1) is complete and
+validated against real FIBO. 403 tests. No LLM calls yet.
 
 ## Install
 
 ```bash
+python3 -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-pytest -q
+pytest -q                          # expect 403 passed
 ```
 
-## Try it
+If `pytest` resolves to conda's copy rather than the venv's (the traceback names a
+path under `miniconda3/`), use `python -m pytest -q`, or `pip install pytest` into
+the active venv.
+
+## Run
 
 ```bash
 python scripts/inspect_ontology.py ontologies/toy_paper_fig1.ttl
-python scripts/inspect_ontology.py ontologies/toy_sparse.ttl --min-data-properties 1
+python scripts/inspect_ontology.py ontologies/toy_restriction.ttl --audit
+python scripts/explain.py ontologies/toy_merge_direction.ttl --concept Person
+python scripts/explain.py ontologies/toy_paper_fig1.ttl --column "Organization.Sector"
 ```
 
-Run from the repo root; paths are relative to your working directory. Once you have
-fetched FIBO (see `SETUP.md`), swap in a real module path:
+Paths are relative to your working directory; run from the repo root.
+
+## File map
+
+### Package
+
+| Path | Lines | Purpose |
+|---|---|---|
+| `lakegen/core/model.py` | 142 | The schema data model: `Column`, `ForeignKey`, `TableSchema`, `Reference`, `SchemaSet`. JSON round-trip via `save`/`load`. Everything else is built on these. |
+| `lakegen/core/naming.py` | 30 | IRI local names, camelCase → Title Case, collision-safe `dedupe`. Decides what column and table headers look like, which matters because COMA and JL match on headers. |
+| `lakegen/ontology/parser.py` | 254 | OWL → `Ontology` (concepts, data properties, object properties). Handles union domains, `owl:Restriction` attachment, functional detection, inverse resolution, deprecation, subclass walks. Pure RDF, no schema opinions. |
+| `lakegen/ontology/schema_builder.py` | 239 | Implements §3.1: rules R1–R6. Concepts → tables, data properties → columns, object properties → FKs, sparse-concept merging, class-table inheritance. All behaviour driven by `BuildConfig`. |
+| `lakegen/ontology/loader.py` | 118 | Resolves `owl:imports` offline by scanning a local checkout for declared ontology IRIs. Without this, real FIBO yields zero tables. |
+| `lakegen/ontology/audit.py` | 197 | Sanity-check tiers 1, 2 and 4: structural invariants, provenance checks, quality metrics, cycle detection. Returns violations plus a metrics dict. |
+| `lakegen/ontology/explain.py` | 157 | Traces *why* each concept became a table, was merged, or was dropped, and where any column came from. Calls the builder's own decision functions, so it cannot drift. |
+
+### Scripts
+
+| Path | Purpose |
+|---|---|
+| `scripts/inspect_ontology.py` | Main CLI. Parse an ontology, build the schema, print tables and references. `--audit` adds metrics and invariant results; `--imports ROOT` follows `owl:imports`. |
+| `scripts/explain.py` | Debugging CLI. `--concept` shows one concept's decision and its object-property neighbourhood; `--column TABLE.COL` shows provenance; `--outcome dropped` surveys decisions in bulk. |
+
+### Ontologies — the validation ladder
+
+Every one is hand-written with a known-correct expected schema. Nothing gets pointed
+at a real ontology before these are green.
+
+| File | What it pins down |
+|---|---|
+| `toy_paper_fig1.ttl` | Exact reproduction of Figure 1: 3 tables, 2 references, `Sector` shared across two tables via a union domain. The only external ground truth we have. |
+| `toy_sparse.ttl` | R4 — concepts with too few data properties fold into a functional host. |
+| `toy_merge_direction.ttl` | Regressions distilled from real FIBO: merge direction must not invert (Person into Address), ambiguous hosts must not merge, intersection domains must not over-attach. |
+| `toy_restriction.ttl` | `owl:Restriction` property attachment and subclass hierarchy — the dominant real FIBO idiom. Drives the three `subclass_strategy` tests. |
+| `toy_cyclic.ttl` | Mutual FK dependency. Algorithm 1 as printed in the paper does not terminate on this. Waiting for Phase 2. |
+| `toy_deprecated.ttl` | R1 — `owl:deprecated` concepts must not become tables. |
+
+### Tests
+
+| Path | Purpose |
+|---|---|
+| `tests/test_parser.py` | Parser behaviour: domains, ranges, functional flags, inverses, restrictions, inheritance. |
+| `tests/test_schema_builder.py` | Reproduction tests against Figure 1, plus the merge and subclass strategies. The only tests with external ground truth. |
+| `tests/test_invariants.py` | Property tests: every ontology × 36 config combinations must satisfy the structural and provenance invariants. Plus determinism and cycle detection. |
+| `conftest.py` | Puts the repo root on `sys.path` so bare `pytest` works without installing the package. |
+
+## Ontology sources
+
+Not needed yet — the toy ontologies cover Phases 1 to 3. Fetch when you reach rung 4.
+
+**Finance — FIBO.** Open, no registration.
 
 ```bash
+git clone --depth 1 https://github.com/edmcouncil/fibo.git ontologies/fibo
 python scripts/inspect_ontology.py \
     ontologies/fibo/FBC/FinancialInstruments/FinancialInstruments.rdf \
-    --format xml --verbose --save schema.json
+    --format xml --imports ontologies/fibo --audit --quiet
 ```
 
-## Layout
+Do not point the builder at the repo root — start with one module. FIBO also imports
+OMG Commons from a separate repository; without it ~20 imports stay unresolved.
 
-```
-lakegen/core/         data model (Column, TableSchema, Reference, Match) and naming
-lakegen/ontology/     OWL parsing and the section 3.1 schema mapping
-lakegen/generate/     phase 2-3: dependency graph, LLM table-value generation
-lakegen/perturb/      phase 5-6: semantic and mechanical perturbations
-lakegen/evaluate/     phase 8: matcher harness
-ontologies/           hand-written toy ontologies used as the validation ladder
-corpora/              generated output (gitignored)
-conftest.py           puts the repo root on sys.path so bare `pytest` works uninstalled
-```
+**Pharma.** DrugBank's bulk XML needs a licence (free for academics, but approval
+takes days — apply early at <https://go.drugbank.com/releases/latest>). Open
+substitutes usable immediately: DRON or ChEBI from the OBO Foundry.
 
-## Validation ladder
+**Healthcare.** The paper uses no ontology here; it takes MIMIC-III tables directly as
+base tables and only perturbs them. The
+[MIMIC-III demo v1.4](https://physionet.org/content/mimiciii-demo/1.4/) is openly
+downloadable; the full database needs PhysioNet credentialing plus a CITI course,
+which takes weeks.
 
-Nothing gets pointed at a real ontology before it is green on these.
+## Notes on OWL
 
-| File | What it checks |
-|---|---|
-| `toy_paper_fig1.ttl` | Exact reproduction of Figure 1: 3 tables, 2 references, shared `Sector` semantic type |
-| `toy_sparse.ttl` | §3.1 merge rule — concepts with too few data properties fold into a host table |
-| `toy_cyclic.ttl` | Mutual FK dependency; Algorithm 1 as printed does not terminate on this |
-| `toy_restriction.ttl` | `owl:Restriction` property attachment and subclass inheritance — the real FIBO idiom |
+There is nothing called "OWL" to install. OWL is a W3C specification — a vocabulary
+of terms like `owl:Class` written into RDF files (`.ttl` Turtle, `.rdf`/`.owl`
+RDF/XML, `.nt` N-Triples). `rdflib` reads all of them and is already in
+`requirements.txt`. Format is auto-detected from the extension; pass `--format xml`
+when detection fails.
 
-## Design notes for Phase 1
+`rdflib` parses but does not reason — it will not infer that a `Bond` is an
+`Instrument` unless the triple is stated, which is why `Ontology.ancestors()` does its
+own hierarchy walk. `owlready2` bundles a real reasoner if that is ever needed, but
+adding it would change property attachment and invalidate the Phase 1 tests.
 
-**Foreign-key placement is cardinality-driven.** The paper's Figure 1 puts
-`listedBy` on `Listed Security` (the range of `lists`) but `locatedIn` on
-`Organization` (the domain of `locatedIn`). The rule that reconciles both: a
-functional object property puts the FK on the **domain** table named after the
-property; a non-functional one puts it on the **range** table named after the
-declared inverse. Inverse pairs collapse to a single reference, so declaring both
-`lists` and `listedBy` yields one FK, not two.
-
-**The semantic data type is the data property IRI.** Two columns in different
-tables carrying the same IRI are the paper's "Account Number" case and become
-exact-joinable ground truth in Phase 4. This is why `Sector` is declared once with a
-union domain rather than twice.
-
-**Property attachment handles three idioms**: `rdfs:domain`, union domains via
-`owl:unionOf`, and `owl:Restriction` on `rdfs:subClassOf`. Inheritance from
-superclasses is on by default (`--no-inherit` to disable).
+For browsing a real ontology, [Protégé](https://protege.stanford.edu/) is the standard
+editor (free, needs Java 11+). It is a tool for you, not a dependency of this repo.

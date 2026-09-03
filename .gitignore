@@ -10,3 +10,4 @@ corpora/*/
 ontologies/fibo/
 ontologies/mimic/
 *.egg-info/
+lakegen.egg-info/

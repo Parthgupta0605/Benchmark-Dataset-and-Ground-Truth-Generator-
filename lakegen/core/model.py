@@ -2,24 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field, asdict
-from enum import Enum
 from pathlib import Path
-
-
-class JoinType(str, Enum):
-    EXACT = "exact"
-    PKFK = "pkfk"
-    SEMANTIC = "semantic"
-
-
-class Origin(str, Enum):
-    ONTOLOGY = "ontology"
-    DERIVED = "derived"
-
-
-class Difficulty(str, Enum):
-    EASY = "easy"
-    DIFFICULT = "difficult"
 
 
 @dataclass(frozen=True)
@@ -157,61 +140,3 @@ class SchemaSet:
     @classmethod
     def load(cls, path: str | Path) -> SchemaSet:
         return cls.from_dict(json.loads(Path(path).read_text()))
-
-
-@dataclass(frozen=True)
-class Match:
-    table_a: str
-    col_a: str
-    table_b: str
-    col_b: str
-    join_type: JoinType
-    origin: Origin
-    difficulty: Difficulty = Difficulty.EASY
-    note: str | None = None
-
-    def canonical(self) -> Match:
-        if (self.table_a, self.col_a) <= (self.table_b, self.col_b):
-            return self
-        return Match(
-            table_a=self.table_b,
-            col_a=self.col_b,
-            table_b=self.table_a,
-            col_b=self.col_a,
-            join_type=self.join_type,
-            origin=self.origin,
-            difficulty=self.difficulty,
-            note=self.note,
-        )
-
-    def key(self) -> tuple:
-        c = self.canonical()
-        return (c.table_a, c.col_a, c.table_b, c.col_b)
-
-    def to_dict(self) -> dict:
-        d = asdict(self)
-        d["join_type"] = self.join_type.value
-        d["origin"] = self.origin.value
-        d["difficulty"] = self.difficulty.value
-        return d
-
-    @classmethod
-    def from_dict(cls, d: dict) -> Match:
-        return cls(
-            table_a=d["table_a"],
-            col_a=d["col_a"],
-            table_b=d["table_b"],
-            col_b=d["col_b"],
-            join_type=JoinType(d["join_type"]),
-            origin=Origin(d["origin"]),
-            difficulty=Difficulty(d.get("difficulty", "easy")),
-            note=d.get("note"),
-        )
-
-
-def save_matches(matches: list[Match], path: str | Path) -> None:
-    Path(path).write_text(json.dumps([m.to_dict() for m in matches], indent=2))
-
-
-def load_matches(path: str | Path) -> list[Match]:
-    return [Match.from_dict(d) for d in json.loads(Path(path).read_text())]

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -62,14 +61,6 @@ def build_catalog(root: str | Path, suffixes: set[str] | None = None) -> dict[st
         for iri in _declared_iris(path):
             catalog.setdefault(_normalise(iri), str(path))
     return catalog
-
-
-def save_catalog(catalog: dict[str, str], path: str | Path) -> None:
-    Path(path).write_text(json.dumps(catalog, indent=2, sort_keys=True))
-
-
-def load_catalog(path: str | Path) -> dict[str, str]:
-    return json.loads(Path(path).read_text())
 
 
 def load_with_imports(
