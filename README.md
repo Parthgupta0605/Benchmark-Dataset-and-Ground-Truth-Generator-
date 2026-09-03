@@ -79,23 +79,37 @@ at a real ontology before these are green.
 
 ## Ontology sources
 
-Not needed yet — the toy ontologies cover Phases 1 to 3. Fetch when you reach rung 4.
+### Finance — FIBO (in active use)
 
-**Finance — FIBO.** Open, no registration.
+FIBO is part of the current workflow: the builder is validated against it, and the
+numbers in `PLAN.md` come from it. It is **gitignored**, so each clone of this repo
+needs its own copy:
 
 ```bash
 git clone --depth 1 https://github.com/edmcouncil/fibo.git ontologies/fibo
+```
+
+```bash
 python scripts/inspect_ontology.py \
     ontologies/fibo/FBC/FinancialInstruments/FinancialInstruments.rdf \
     --format xml --imports ontologies/fibo --audit --quiet
 ```
 
-Do not point the builder at the repo root — start with one module. FIBO also imports
-OMG Commons from a separate repository; without it ~20 imports stay unresolved.
+Expect ~46 tables, ~25 references of which 16 are subclass links, and
+`candidate_exact_join_pairs` around 16.
 
-**Pharma.** DrugBank's bulk XML needs a licence (free for academics, but approval
-takes days — apply early at <https://go.drugbank.com/releases/latest>). Open
-substitutes usable immediately: DRON or ChEBI from the OBO Foundry.
+Do not point the builder at the repo root — start with one module. FIBO also imports
+OMG Commons from a separate repository; without it ~20 imports stay unresolved, which
+is harmless for now.
+
+### Pharma and healthcare — not needed yet
+
+Fetch these at Phase 5. Both have lead times worth starting early if you want to
+match the paper exactly.
+
+**Pharma.** DrugBank's bulk XML needs a licence (free for academics, approval takes
+days — apply at <https://go.drugbank.com/releases/latest>). Open substitutes usable
+immediately: DRON or ChEBI from the OBO Foundry.
 
 **Healthcare.** The paper uses no ontology here; it takes MIMIC-III tables directly as
 base tables and only perturbs them. The
@@ -103,18 +117,16 @@ base tables and only perturbs them. The
 downloadable; the full database needs PhysioNet credentialing plus a CITI course,
 which takes weeks.
 
-## Notes on OWL
+### Viewing an ontology
 
-There is nothing called "OWL" to install. OWL is a W3C specification — a vocabulary
-of terms like `owl:Class` written into RDF files (`.ttl` Turtle, `.rdf`/`.owl`
-RDF/XML, `.nt` N-Triples). `rdflib` reads all of them and is already in
-`requirements.txt`. Format is auto-detected from the extension; pass `--format xml`
-when detection fails.
+Reading FIBO as raw RDF/XML is unpleasant, and `scripts/explain.py` only shows what
+the builder *did*, not what the ontology contains. To see the source:
 
-`rdflib` parses but does not reason — it will not infer that a `Bond` is an
-`Instrument` unless the triple is stated, which is why `Ontology.ancestors()` does its
-own hierarchy walk. `owlready2` bundles a real reasoner if that is ever needed, but
-adding it would change property attachment and invalidate the Phase 1 tests.
+- **[WebVOWL](https://service.tib.eu/webvowl/)** — no install, drag a file in and get
+  an interactive class/property graph. Ideal for the toy ontologies and single FIBO
+  modules; it chokes on anything large.
+- **[Protégé](https://protege.stanford.edu/)** — the standard desktop OWL editor
+  (free, needs Java 11+). Use it when picking the R11 curation allowlist: the
+  *Entities* tab shows the class hierarchy that WebVOWL cannot handle at FIBO scale.
 
-For browsing a real ontology, [Protégé](https://protege.stanford.edu/) is the standard
-editor (free, needs Java 11+). It is a tool for you, not a dependency of this repo.
+Neither is a dependency of this repo.
