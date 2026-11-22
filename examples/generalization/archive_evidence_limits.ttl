@@ -1,0 +1,17 @@
+@prefix : <urn:collection-evidence:> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:Ontology a owl:Ontology .
+:Item a owl:Class ; rdfs:label "Collection Item" ; owl:hasKey (:catalogueNumber) ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :custodian ;
+        owl:qualifiedCardinality "1"^^xsd:nonNegativeInteger ; owl:onClass :Institution ] .
+:Institution a owl:Class ; rdfs:label "Institution" .
+:catalogueNumber a owl:DatatypeProperty ; rdfs:domain :Item ; rdfs:range xsd:string .
+:age a owl:DatatypeProperty ; rdfs:domain :Item ;
+    rdfs:range [ a rdfs:Datatype ; owl:onDatatype xsd:integer ;
+        owl:withRestrictions ([ xsd:minInclusive 0 ] [ xsd:maxInclusive 5000 ]) ] .
+:institutionCode a owl:DatatypeProperty ; rdfs:domain :Institution ; rdfs:range xsd:string .
+:opened a owl:DatatypeProperty ; rdfs:domain :Institution ; rdfs:range xsd:date .
+:custodian a owl:ObjectProperty ; rdfs:domain :Item ; rdfs:range :Institution .

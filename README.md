@@ -1,132 +1,327 @@
-# lakegen
+﻿# lakegen
 
-Reimplementation of *LAKEGEN: A LLM-based Tabular Corpus Generator for Evaluating
-Dataset Discovery in Data Lakes* (Dai et al., arXiv:2507.04687v2).
+Generate related synthetic CSV tables from an OWL ontology. A model proposes
+contracts, generators, shared vocabularies and relationships. The planner validates
+and compiles those proposals; deterministic generators then populate the tables.
 
-[`PLAN.md`](PLAN.md) is the living plan: phase status board, the finalised R1–R12
-conversion rules, the sanity-check tiers, and the open decisions.
+This is a research pipeline. Successful mechanical validation does not establish
+real-world distributions, semantic discovery quality or performance at scale.
+Unsupported or ambiguous requirements can stop a run with saved diagnostics.
 
-**Current state.** Phase 1 (ontology → table schemata, §3.1) is complete and
-validated against real FIBO. 403 tests. No LLM calls yet.
+## Global semantic planning
+
+Use `--mode shared` for the version-4 dataset protocol. The model reviews every
+nonstructural column and proposes typed decisions before generation laws are
+committed. Resource coverage alone cannot bypass this review. A derived decision
+replaces a provisional resource sampler before the column/group DAG is built.
+
+| Relationship or dependency | How it is represented |
+|---|---|
+| PK/FK equality | Authoritative schema references, exposed to the model and exported in the relationship inventory. |
+| Equality across independent populations | Shared vocabulary plus a model-proposed `value_overlap` support law. |
+| Shared entity attribute | `keyed_reuse`, aligned by explicit keys or a validated unambiguous structural path. |
+| Case-sensitive / case-normalized / mapped equality | Identity, case or mapping occurrence views over canonical values. |
+| Equivalent physical quantities in different units | A numeric canonical resource field with `units`, plus `unit` occurrence views using registered conversions. |
+| Arithmetic and conditional dependencies | Typed `decisions` using the existing semantic compiler. |
+| Grouped summaries | Aggregate decisions with a direct FK or explicit forward `group_path`; an optional source/output-row filter declares cutoff semantics. |
+| Categorical functional dependencies and associations | Resource determinants, compatible tuples, joint selection weights or accepted conditional generators. |
+
+Formulas and aggregates are value dependencies; they are not automatically
+invertible equality joins. Model hypotheses do not become ontology facts or
+certified benchmark labels. The inventory remains declarations-only.
+
+Version 4 adds `decisions`, `correspondences`, `representations` and
+`column_reviews` to the shared plan. Every nonstructural column has one reviewed
+disposition: resource, decision, inherited or unresolved. New live responses must
+use version 4. Explicitly supplied version-1/2/3 plans and scripted historical
+offline fixtures remain compatible and report `legacy_not_reviewed`.
+
+Vocabulary fields declare `field_intents`. Finite categorical seeds are reused;
+composition can use model-supplied tokens/templates or an unambiguous token layout
+from examples; identifiers use explicit formatting or an unambiguous numeric seed
+pattern. `compose_tokens` and `formatted_identifier` are generic accepted methods.
+These mechanisms introduce no built-in names, categories or geographic facts.
+Open numeric/temporal laws still need explicit generator parameters. Version-4
+typed fields never silently receive the legacy hash-suffix string fallback.
+
+Unresolved meanings and ambiguous entity alignment produce `pending_review.json`.
+Unsupported global decisions cannot silently fall back to independent sampling.
+Mechanical repair remains bounded; exhausted repairs also produce a review record.
 
 ## Install
 
-```bash
-python3 -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
-pytest -q                          # expect 403 passed
+Use Python 3.10 or newer. Run commands from the repository directory containing
+this README and `pyproject.toml`.
+
+```sh
+python -m venv .venv
 ```
 
-If `pytest` resolves to conda's copy rather than the venv's (the traceback names a
-path under `miniconda3/`), use `python -m pytest -q`, or `pip install pytest` into
-the active venv.
+Activate the environment in PowerShell:
 
-## Run
-
-```bash
-python scripts/inspect_ontology.py ontologies/toy_paper_fig1.ttl
-python scripts/inspect_ontology.py ontologies/toy_restriction.ttl --audit
-python scripts/explain.py ontologies/toy_merge_direction.ttl --concept Person
-python scripts/explain.py ontologies/toy_paper_fig1.ttl --column "Organization.Sector"
+```powershell
+.venv\Scripts\Activate.ps1
 ```
 
-Paths are relative to your working directory; run from the repo root.
+Or in Linux / a WSL shell:
 
-## File map
+```sh
+source .venv/bin/activate
+```
 
-### Package
+Then install the package and test dependencies:
 
-| Path | Lines | Purpose |
+```sh
+python -m pip install -e ".[dev]"
+```
+
+Schema conversion, saved-plan population and offline examples need no model
+service. Live planning needs an accessible Ollama server with the requested model
+already installed. For Pragya, start/allocate the server and establish the SSH
+tunnel separately, then pass its forwarded HTTP address with `--base-url`.
+These stage commands do not submit scheduler jobs or establish SSH sessions.
+
+## Run the whole pipeline
+
+Copy `configs/model.example.json` to `configs/model.local.json`, then set the
+installed model name and server address. This example selects **shared** planning,
+which enables dataset-wide vocabularies, correlations, overlaps and equivalent
+column groups.
+
+```sh
+python scripts/run_pipeline.py --ontology ontologies/toy_local_pipeline.ttl --out contract_runs/device_trial --profile configs/model.local.json --policy configs/policy.example.json --rows 10 --assurance off
+```
+
+Or choose the model and endpoint directly; substitute your installed model name:
+
+```sh
+python scripts/run_pipeline.py --ontology ontologies/toy_local_pipeline.ttl --out contract_runs/device_trial_2 --model YOUR_INSTALLED_MODEL --base-url http://127.0.0.1:11436 --mode shared --num-ctx 65536 --max-tokens 8192 --rows 10 --assurance off
+```
+
+Use a **new output directory for a run from scratch**. Reusing a full-run directory
+retains its registry and planning caches. Requests and responses are saved for
+inspection. Context and output limits must fit both the ontology and model; the
+example settings are a starting point, not a guarantee for every ontology.
+
+The process exits with `0` on success and `1` on a pipeline failure; invalid CLI
+arguments exit with `2`. Inspect `pipeline_report.json` first after a failure.
+Full-run publication preserves earlier successful output if a rerun fails, saving
+the failure summary beside it as `<output>.last_failure.json`.
+
+## Run individual stages
+
+The commands exchange files so you can inspect or replace an intermediate stage.
+Use fresh schema and planning directories to avoid mixing attempts.
+
+### 1. Ontology to schema and planner input
+
+```sh
+python scripts/build_schema.py --ontology ontologies/toy_local_pipeline.ttl --out contract_runs/device_schema
+```
+
+This runs the same conversion and audit as the full pipeline, writing
+`schema.json`, `input.json`, ontology evidence and load/audit reports. Use
+`--imports PATH` to resolve imports from a local ontology catalog and `--format xml`
+or `--format turtle` when parser format detection needs help. Unresolved imports
+or unsupported scalar mappings block conversion; the command does not invent a
+schema exception.
+
+### 2. Planner input to contracts
+
+```sh
+python scripts/plan_contracts.py --bundle contract_runs/device_schema/input.json --out contract_runs/device_plan --profile configs/model.local.json --policy configs/policy.example.json --rows 10 --assurance off
+```
+
+This saves accepted definitions and per-table plans without generating the CSV
+population. Model options match the full-run command. `--rows` and `--row-counts`
+tell vocabulary preparation the intended population size; use matching values
+when populating. Larger later populations may exceed accepted finite capacities
+and require replanning.
+
+Other supported inputs are `--schema schema.json --ontology ontology.owl` and
+`--demo` (a reviewed offline fixture). `--normalize-only` exports the normalized
+input without planning. `--shared-plan reviewed_plan.json --mode shared` supplies
+a reviewed global plan; the model may still be needed for uncovered columns.
+
+### 3. Saved contracts to tables
+
+```sh
+python scripts/populate_tables.py --input contract_runs/device_schema/input.json --plans contract_runs/device_plan/planning_results.json --registry contract_runs/device_plan/registry.json --out contract_runs/device_tables --rows 10 --seed 42 --assurance off
+```
+
+This command makes **no model calls**. It revalidates saved proposals against the
+registry, builds the execution plan and populates the tables. It needs the
+accepted `registry.json` as well as `planning_results.json`; the readable
+`generated_contract.json` is an inspection export. The output directory must be
+separate from its input files because publication replaces that directory.
+
+### Offline smoke examples
+
+The first command tests contract planning with reviewed fixture responses; the
+second exercises controlled overlap and keyed semantic reuse, including CSVs:
+
+```sh
+python scripts/plan_contracts.py --demo --out contract_runs/offline_contracts
+python examples/contracts/shared_resources_offline.py --out contract_runs/offline_shared
+```
+
+These are deterministic fixtures, not evidence that a live model discovered the
+relationships. The shared example's `controlled_overlap/` and `keyed_reuse/`
+directories also contain files consumable by `populate_tables.py`.
+
+## Options and optional components
+
+All commands support `--help`. Model selection applies to planning; population
+uses the accepted saved contracts.
+
+| Option | Commands | Purpose |
 |---|---|---|
-| `lakegen/core/model.py` | 142 | The schema data model: `Column`, `ForeignKey`, `TableSchema`, `Reference`, `SchemaSet`. JSON round-trip via `save`/`load`. Everything else is built on these. |
-| `lakegen/core/naming.py` | 30 | IRI local names, camelCase → Title Case, collision-safe `dedupe`. Decides what column and table headers look like, which matters because COMA and JL match on headers. |
-| `lakegen/ontology/parser.py` | 254 | OWL → `Ontology` (concepts, data properties, object properties). Handles union domains, `owl:Restriction` attachment, functional detection, inverse resolution, deprecation, subclass walks. Pure RDF, no schema opinions. |
-| `lakegen/ontology/schema_builder.py` | 239 | Implements §3.1: rules R1–R6. Concepts → tables, data properties → columns, object properties → FKs, sparse-concept merging, class-table inheritance. All behaviour driven by `BuildConfig`. |
-| `lakegen/ontology/loader.py` | 118 | Resolves `owl:imports` offline by scanning a local checkout for declared ontology IRIs. Without this, real FIBO yields zero tables. |
-| `lakegen/ontology/audit.py` | 197 | Sanity-check tiers 1, 2 and 4: structural invariants, provenance checks, quality metrics, cycle detection. Returns violations plus a metrics dict. |
-| `lakegen/ontology/explain.py` | 157 | Traces *why* each concept became a table, was merged, or was dropped, and where any column came from. Calls the builder's own decision functions, so it cannot drift. |
+| `--model`, `--base-url` | full, plan | Installed Ollama model and HTTP endpoint, including an existing SSH tunnel. |
+| `--profile FILE` | full, plan | Model/runtime JSON. Explicit CLI flags override profile values. |
+| `--mode shared` | full, plan | Global resources and relationships, vocabulary preparation and column-group execution. |
+| `--mode semantic` | full, plan | Semantic table planning without the initial global shared-resource proposal. |
+| `--mode compact` / `full` | full, plan | Legacy compact decisions / complete per-table proposals. CLI default remains `compact` for compatibility; select `shared` for the newer pipeline. |
+| `--num-ctx`, `--max-tokens`, `--timeout` | full, plan | Context capacity, response token budget and request timeout in seconds. |
+| `--temperature`, `--top-p`, `--presence-penalty`, `--thinking` / `--no-thinking`, `--num-thread` | full, plan | Explicit model sampling/runtime settings. |
+| `--policy FILE` | full, plan | Generation policy, including assumption permissions and resource/repair budgets. |
+| `--repair-budget`, `--max-resources`, `--max-resource-items` | full, plan | Override individual policy limits. Larger ontologies may need more than the default 20 resources. |
+| `--rows N`, `--row-counts FILE` | full, plan, populate | Default 10 rows/table; JSON overrides by table name or ID. Planning treats these as size hints. |
+| `--population-hints FILE` | full, plan | Extra global planning JSON, including explicit `required_value_overlaps`. Row flags own population size; requested targets are recorded separately from model assumptions. |
+| `--seed N` | full, plan, populate | Default 42. Model responses can still vary; saved accepted plans make population repeatable under the same runtime/settings. |
+| `--chunk-size N` | full, populate | Population batch size, default 256. Does not remove output/SQLite storage costs. |
+| `--scenario FILE` | full, populate | Explicit population membership/overlap/variation configuration. |
+| `--acceptance-spec FILE` | full, plan, populate | Trusted machine-checkable requirements; pass the same spec to separate planning and population stages. |
+| `--assurance off/audit/enforce` | full, plan, populate | Optional assurance sidecar, default `off`. See below. |
+| `--provider module:factory` | full, plan | Use a trusted local provider factory instead of Ollama. That provider owns its transport/model configuration. |
+| `--methods-from FILE`, `--method-checks module:dict` | full, plan | Import accepted generator methods and trusted runtime validators. Pass `--method-checks` again to standalone population if needed. |
+| `--enable-extensions`, `--extension-reviewer module:factory` | full, plan | Opt into missing-generator proposals and independent review. Without a reviewer, proposals remain pending. |
 
-### Scripts
+For example, `configs/row_counts.example.json` requests 5 Device rows and 10
+Reading rows. Pass `--row-counts configs/row_counts.example.json` to both planning
+and population, or just to a full run. Model profiles only contain model/runtime
+settings; row counts, policy and assurance are separate options.
 
-| Path | Purpose |
-|---|---|
-| `scripts/inspect_ontology.py` | Main CLI. Parse an ontology, build the schema, print tables and references. `--audit` adds metrics and invariant results; `--imports ROOT` follows `owl:imports`. |
-| `scripts/explain.py` | Debugging CLI. `--concept` shows one concept's decision and its object-property neighbourhood; `--column TABLE.COL` shows provenance; `--outcome dropped` surveys decisions in bulk. |
+Assurance is loaded only when selected. `audit` records concerns without adding
+an assurance publication gate; `enforce` blocks unsupported or violated assurance
+obligations and records review requests. It currently targets the shared column
+group engine. Construction checks and bounded output samples do not prove every
+possible semantic claim. Core validation and existing materialized checks remain
+active even with assurance off.
 
-### Ontologies — the validation ladder
+Full runs save assurance under `assurance/`. Planning-only runs certify the
+compiled plan there. Standalone population recertifies saved inputs against the
+current runtime and saves its sidecar beside the output as `<output>.assurance/`.
+Full and population commands support `--assurance-sample-rows N` (default 8; 0
+disables sampling). Standalone population reads `policy.json` beside its plans,
+or an explicit `--policy FILE`, when recertifying.
 
-Every one is hand-written with a known-correct expected schema. Nothing gets pointed
-at a real ontology before these are green.
+The PowerShell wrapper `scripts/run_local_pipeline.ps1` runs the full pipeline
+through the existing WSL `.venv`. Direct `python scripts/...` commands work in
+either an activated Windows environment or a WSL shell.
 
-| File | What it pins down |
-|---|---|
-| `toy_paper_fig1.ttl` | Exact reproduction of Figure 1: 3 tables, 2 references, `Sector` shared across two tables via a union domain. The only external ground truth we have. |
-| `toy_sparse.ttl` | R4 — concepts with too few data properties fold into a functional host. |
-| `toy_merge_direction.ttl` | Regressions distilled from real FIBO: merge direction must not invert (Person into Address), ambiguous hosts must not merge, intersection domains must not over-attach. |
-| `toy_restriction.ttl` | `owl:Restriction` property attachment and subclass hierarchy — the dominant real FIBO idiom. Drives the three `subclass_strategy` tests. |
-| `toy_cyclic.ttl` | Mutual FK dependency. Algorithm 1 as printed in the paper does not terminate on this. Waiting for Phase 2. |
-| `toy_deprecated.ttl` | R1 — `owl:deprecated` concepts must not become tables. |
-
-### Tests
-
-| Path | Purpose |
-|---|---|
-| `tests/test_parser.py` | Parser behaviour: domains, ranges, functional flags, inverses, restrictions, inheritance. |
-| `tests/test_schema_builder.py` | Reproduction tests against Figure 1, plus the merge and subclass strategies. The only tests with external ground truth. |
-| `tests/test_invariants.py` | Property tests: every ontology × 36 config combinations must satisfy the structural and provenance invariants. Plus determinism and cycle detection. |
-| `conftest.py` | Puts the repo root on `sys.path` so bare `pytest` works without installing the package. |
-
-## Ontology sources
-
-### Finance — FIBO (in active use)
-
-FIBO is part of the current workflow: the builder is validated against it, and the
-numbers in `PLAN.md` come from it. It is **gitignored**, so each clone of this repo
-needs its own copy:
-
-```bash
-git clone --depth 1 https://github.com/edmcouncil/fibo.git ontologies/fibo
+```powershell
+.\scripts\run_local_pipeline.ps1 -Ontology ontologies/toy_local_pipeline.ttl -Out contract_runs/device_wsl -Profile configs/model.local.json -Policy configs/policy.example.json -Rows 10 -Assurance off
 ```
 
-```bash
-python scripts/inspect_ontology.py \
-    ontologies/fibo/FBC/FinancialInstruments/FinancialInstruments.rdf \
-    --format xml --imports ontologies/fibo --audit --quiet
+The wrapper converts the named ontology/output/profile/policy/import/scenario and
+row-count paths to WSL paths. Additional Python CLI flags can be passed through
+`-PipelineArgs`; paths inside those extra arguments must already use WSL syntax.
+
+## Saved artifacts
+
+A successful full run has the following layout. Individual stages write their
+corresponding subset. Preserve the **whole run directory** for verification.
+
+```text
+contract_runs/<run>/
+  schema.json, schema_audit.json, input.json
+  ontology_load_report.json, ontology_evidence*.json
+  model.json, policy.json, generator_catalog.json
+  shared_intent.json             # original shared model proposal, in shared mode
+  vocabulary_preparation.json    # how resource suggestions became executable vocabularies
+  shared_plan.json, shared_plan_provenance.json
+  semantic_review.json           # explicit dispositions; completeness is not proven
+  relationship_inventory.json    # structural/value/representation/dependency axes
+  pending_review.json            # present when human resolution is required
+  generated_contract.json        # readable definitions, bindings and relationships
+  registry.json                  # accepted executable definitions/resources/methods
+  planning_results.json          # machine-readable per-table results for population
+  generation_plan.json           # compiled dataset execution plan, in shared mode
+  model_calls/, shared_planning/, runs/, cache/
+  assurance/                     # only when enabled
+  population/
+    tables/*.csv
+    rows.json                    # typed readable row export
+    plan.json, manifest.json, report.json
+    private/                     # lineage, join labels and other verification evidence
+  pipeline_report.json, RESULTS.md
 ```
 
-Expect ~46 tables, ~25 references of which 16 are subclass links, and
-`candidate_exact_join_pairs` around 16.
+Planning does not infer joins from observed Jaccard similarity. The model declares
+relationships and their targets; the compiler groups equivalent columns and
+orders executable dependencies. Vocabulary preparation reuses bounded categorical
+resources or accepted generation recipes and preserves declared tuple dependencies.
+True unresolved cycles, unsupported generators or ambiguous entity alignment
+require resolution. The runtime still stores generated rows and FK indexes;
+shared groups avoid a separate full canonical-value cache, not all storage.
 
-Do not point the builder at the repo root — start with one module. FIBO also imports
-OMG Commons from a separate repository; without it ~20 imports stay unresolved, which
-is harmless for now.
+Failed runs may have only partial evidence. A readable contract export alone does
+not mean a table plan or population passed. Check the status reports. Save the
+source ontology and locally resolved imports
+with any experiment you archive, along with the run's settings and code revision.
 
-### Pharma and healthcare — not needed yet
+To export only checked public CSVs and physical metadata, excluding private labels:
 
-Fetch these at Phase 5. Both have lead times worth starting early if you want to
-match the paper exactly.
+```sh
+python scripts/export_public_tables.py --population contract_runs/device_trial/population --out outputs/device_public
+```
 
-**Pharma.** DrugBank's bulk XML needs a licence (free for academics, approval takes
-days — apply at <https://go.drugbank.com/releases/latest>). Open substitutes usable
-immediately: DRON or ChEBI from the OBO Foundry.
+## Tests and repository contents
 
-**Healthcare.** The paper uses no ontology here; it takes MIMIC-III tables directly as
-base tables and only perturbs them. The
-[MIMIC-III demo v1.4](https://physionet.org/content/mimiciii-demo/1.4/) is openly
-downloadable; the full database needs PhysioNet credentialing plus a CITI course,
-which takes weeks.
+```sh
+python -m pytest -q
+python -m pytest tests/test_pipeline_cli.py tests/test_local_pipeline.py tests/test_assurance.py -q
+```
 
-### Viewing an ontology
+The standard suite uses offline fixtures. Archive-backed replay tests skip when
+their optional local historical runs are absent. Live runs are explicit commands
+and require your own server. Existing tests depend on some `examples/` helpers and
+`scripts/hpc/semantic_live.py`; retain those sources even when not using HPC.
 
-Reading FIBO as raw RDF/XML is unpleasant, and `scripts/explain.py` only shows what
-the builder *did*, not what the ontology contains. To see the source:
+| Path | Keep in Git |
+|---|---|
+| `core/`, `ontology/`, `contracts/` | Pipeline implementation, providers, generators and optional assurance. |
+| `scripts/` | Curated stage, inspection, export and capability commands, plus regression helpers required by tests. Historical audit/comparison/report scripts and cluster administration stay local. |
+| `tests/`, `conftest.py` | Regression tests and fixtures. |
+| `examples/` | Small reproducible fixtures and offline demonstrations used by tests. |
+| `ontologies/toy_local_pipeline.ttl` | Small two-table live-pipeline example. |
+| `ontologies/toy_paper_fig1.ttl` | Relational finance-style conversion example. |
+| `ontologies/toy_cyclic.ttl` | Cycle/diagnostic example; success is not assumed. |
+| Other small `ontologies/toy_*.ttl` | Converter regression fixtures; retain even if only 2–3 examples are featured. |
+| `configs/*.example.json` | Portable model, policy and row-count examples. The two `pragya_qwen38*.json` profiles also stay because regression tests read them. |
+| `pyproject.toml`, `requirements.txt`, `.gitignore`, `README.md` | Packaging, dependencies, setup and operation. |
+| `docs/` | Six retained design references: contract/planner changes, vocabulary preparation, group alignment, scalar OWL conversion, optional assurance and capability extensions. Historical notes and result narratives stay local. |
 
-- **[WebVOWL](https://service.tib.eu/webvowl/)** — no install, drag a file in and get
-  an interactive class/property graph. Ideal for the toy ontologies and single FIBO
-  modules; it chokes on anything large.
-- **[Protégé](https://protege.stanford.edu/)** — the standard desktop OWL editor
-  (free, needs Java 11+). Use it when picking the R11 curation allowlist: the
-  *Entities* tab shows the class hierarchy that WebVOWL cannot handle at FIBO scale.
+Generated runs, datasets, model downloads, large external ontology corpora, virtual
+environments, caches, build output, local credentials/configs and editor state are
+ignored. `*.local.json` is for machine-specific configuration. Small JSON/CSV/OWL
+fixtures elsewhere remain eligible for tracking; there is no blanket file-type
+exclusion. Gitignore rules do not untrack files already committed.
 
-Neither is a dependency of this repo.
+The `docs/`, `scripts/` and `configs/` rules in `.gitignore` use explicit lists of
+files to retain. Add a new public document, reusable command or non-example config
+to the appropriate list when introducing it. Core implementation, tests and their
+example fixtures are not hidden by these lists.
+
+Keep experimental results outside Git and archive them separately. Older HPC
+helpers assume specific cluster paths or prior run artifacts and remain local;
+`scripts/hpc/semantic_live.py` and its imported helpers stay for regression tests.
+The old `PLAN.md` roadmap is ignored and has been removed from the Git index;
+its local working copy remains available.
+No license has been chosen automatically; select one before distributing the
+project publicly.
+
+Design references: [contract/planner changes](docs/CONTRACT_PLANNER_CHAT_CHANGES.md),
+[vocabulary planning](docs/SEMANTIC_VOCABULARY_PLANNING.md),
+[entity alignment](docs/GROUP_ENTITY_ALIGNMENT.md),
+[OWL scalar conversion](docs/SCALAR_OWL_KEYS_AND_INVERSES.md).

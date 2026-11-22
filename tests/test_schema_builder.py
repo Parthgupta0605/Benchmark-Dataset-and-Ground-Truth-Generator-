@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from lakegen.core.model import SchemaSet
-from lakegen.ontology.parser import parse_ontology
-from lakegen.ontology.schema_builder import BuildConfig, build_schemata
+from core.model import SchemaSet
+from ontology.parser import parse_ontology
+from ontology.schema_builder import BuildConfig, build_schemata
 
 ONTOLOGIES = Path(__file__).resolve().parents[1] / "ontologies"
 

@@ -1,0 +1,20 @@
+@prefix : <urn:marine:> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:Ontology a owl:Ontology .
+:Vessel a owl:Class ; rdfs:label "Vessel"@en ; rdfs:comment "A transport vessel"@en .
+:Port a owl:Class ; rdfs:label "Port"@en, "Hafen"@de .
+:category a owl:DatatypeProperty ; rdfs:label "Category" ;
+    rdfs:domain [ a owl:Class ; owl:unionOf (:Vessel :Port) ] ; rdfs:range xsd:string .
+:vesselCode a owl:DatatypeProperty ; rdfs:label "Code" ; rdfs:domain :Vessel ; rdfs:range xsd:string .
+:portCode a owl:DatatypeProperty ; rdfs:label "Code" ; rdfs:domain :Port ; rdfs:range xsd:string .
+:region a owl:DatatypeProperty ; rdfs:label "Region" ; rdfs:domain :Port ; rdfs:range xsd:string .
+:registration a owl:DatatypeProperty ; rdfs:label "Registration" ; rdfs:domain :Port ;
+    rdfs:range xsd:string ; owl:equivalentProperty :vesselCode .
+:origin a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:label "Port" ; rdfs:domain :Vessel ; rdfs:range :Port .
+:destination a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:label "Port" ; rdfs:domain :Vessel ; rdfs:range :Port .
+:portA a owl:NamedIndividual, :Port ; owl:sameAs :portB ; owl:differentFrom :portC .
+:portB a owl:NamedIndividual, :Port .
+:portC a owl:NamedIndividual, :Port .

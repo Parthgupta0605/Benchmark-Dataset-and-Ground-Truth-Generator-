@@ -1,0 +1,15 @@
+{
+  "id": "example_custom_label",
+  "version": "1",
+  "purpose": "Reviewed synthetic label example; not a factual domain generator",
+  "outputs": {"value": "string"},
+  "parameter_schema": {
+    "type": "object",
+    "properties": {"prefix": {"type": "string", "minLength": 1}},
+    "required": ["prefix"],
+    "additionalProperties": false
+  },
+  "imports": ["hashlib"],
+  "implementation": "import hashlib\ndef generate(context, parameters, entity_keys):\n    records = []\n    for key in entity_keys:\n        token = str(context.get('seed', 0)) + ':' + str(context.get('contract_id', 'example')) + ':' + str(key)\n        label = hashlib.sha256(token.encode()).hexdigest()[:16]\n        records.append({'value': parameters['prefix'] + label})\n    return records\n",
+  "validation_conditions": []
+}

@@ -1,0 +1,25 @@
+@prefix : <urn:certificates:> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+:Ontology a owl:Ontology .
+:Artifact a owl:Class ; owl:hasKey (:serial) .
+:Certificate a owl:Class ; owl:hasKey (:number) ;
+    rdfs:subClassOf [ a owl:Restriction ; owl:onProperty :certificateFor ; owl:cardinality 1 ] .
+:Depot a owl:Class ; owl:hasKey (:depotCode) .
+:serial a owl:DatatypeProperty, owl:FunctionalProperty ; rdfs:domain :Artifact ; rdfs:range xsd:string .
+:description a owl:DatatypeProperty ; rdfs:domain :Artifact ; rdfs:range xsd:string .
+:number a owl:DatatypeProperty, owl:FunctionalProperty ; rdfs:domain :Certificate ; rdfs:range xsd:string .
+:remarks a owl:DatatypeProperty ; rdfs:domain :Certificate ; rdfs:range xsd:string .
+:depotCode a owl:DatatypeProperty, owl:FunctionalProperty ; rdfs:domain :Depot ; rdfs:range xsd:string .
+:address a owl:DatatypeProperty ; rdfs:domain :Depot ; rdfs:range xsd:string .
+:artifactCertificate a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain :Artifact ; rdfs:range :Certificate ; owl:inverseOf :certificateFor .
+:certificateFor a owl:ObjectProperty, owl:FunctionalProperty, owl:InverseFunctionalProperty ; rdfs:domain :Certificate ; rdfs:range :Artifact .
+:atDepot a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain :Certificate ; rdfs:range :Depot .
+
+:Artifact rdfs:label "Artifact" . :Certificate rdfs:label "Certificate" . :Depot rdfs:label "Depot" .
+:serial rdfs:label "serial" . :description rdfs:label "description" .
+:number rdfs:label "number" . :remarks rdfs:label "remarks" .
+:depotCode rdfs:label "depotCode" . :address rdfs:label "address" .
+:artifactCertificate rdfs:label "artifactCertificate" . :certificateFor rdfs:label "certificateFor" . :atDepot rdfs:label "atDepot" .

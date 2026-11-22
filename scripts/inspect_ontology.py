@@ -8,11 +8,11 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from lakegen.core.naming import local_name
-from lakegen.ontology.audit import audit
-from lakegen.ontology.loader import build_catalog, load_with_imports
-from lakegen.ontology.parser import build_ontology, parse_ontology
-from lakegen.ontology.schema_builder import BuildConfig, build_schemata
+from core.naming import local_name
+from ontology.audit import audit
+from ontology.loader import build_catalog, load_with_imports
+from ontology.parser import build_ontology, parse_ontology
+from ontology.schema_builder import BuildConfig, build_schemata
 
 
 def main() -> int:

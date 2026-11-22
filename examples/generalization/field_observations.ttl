@@ -1,0 +1,13 @@
+@prefix ex: <urn:field:> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:Station a owl:Class .
+ex:Observation a owl:Class .
+ex:station_label a owl:DatatypeProperty ; rdfs:domain ex:Station ; rdfs:range xsd:string .
+ex:baseline a owl:DatatypeProperty ; rdfs:domain ex:Station ; rdfs:range xsd:decimal .
+ex:observed_at a owl:DatatypeProperty ; rdfs:domain ex:Observation ; rdfs:range xsd:dateTime .
+ex:reading a owl:DatatypeProperty ; rdfs:domain ex:Observation ; rdfs:range xsd:decimal .
+ex:valid a owl:DatatypeProperty ; rdfs:domain ex:Observation ; rdfs:range xsd:boolean .
+ex:at_station a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain ex:Observation ; rdfs:range ex:Station .

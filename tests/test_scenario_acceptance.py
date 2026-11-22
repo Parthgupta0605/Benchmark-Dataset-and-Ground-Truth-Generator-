@@ -1,0 +1,234 @@
+"""Hard source requirements, independent materialized checks and stale-ledger guards."""
+import copy
+import csv
+from dataclasses import asdict
+from pathlib import Path
+import json
+
+import pytest
+
+from contracts.acceptance import (ScenarioAcceptanceError, check_plan, check_population,
+    specification, verify_record)
+from contracts.ground_truth import export_ground_truth
+from contracts.method_builder import sample_records
+from contracts.models import ContractRef
+from contracts.population import populate
+from contracts.registry import Registry, atomic_json, install_builtins
+from contracts.temporal import conditional_date_window
+from contracts.unit_rules import unit_metadata
+from contracts.variations import variation_errors
+from examples.dry_runs.reporting import consolidated_acceptance, inspect
+from examples.dry_runs.scenarios import (SCENARIOS, acceptance_specification, ontology_text,
+    prepare_bundle, reference_contracts, scenario_settings)
+from scripts.run_pipeline import load_pipeline_inputs
+
+
+def prepared(tmp_path, key):
+    base = tmp_path / key
+    base.mkdir()
+    (base / "source.ttl").write_text(ontology_text(key))
+    schema, raw, *_ = load_pipeline_inputs(base / "source.ttl")
+    bundle, changes = prepare_bundle(key, raw)
+    atomic_json(base / "scenario_spec.json", SCENARIOS[key])
+    atomic_json(base / "input.json", bundle)
+    run = base / "reference"
+    results, registry, _ = reference_contracts(key, bundle, run / "registry.json")
+    atomic_json(run / "planning_results.json", [asdict(r) for r in results])
+    spec = acceptance_specification(key, bundle, {"source.ttl": base / "source.ttl", "scenario_spec.json": base / "scenario_spec.json"})
+    atomic_json(base / "acceptance_spec.json", spec)
+    return bundle, results, registry, run, spec
+
+
+def generate(prepared):
+    bundle, results, registry, run, spec = prepared
+    key = run.parent.name
+    report = populate(bundle, results, registry, run / "population",
+        row_counts={t: v[0] for t, v in SCENARIOS[key]["tables"].items()},
+        seed=42, chunk_size=3, scenario=scenario_settings(key, bundle, reference=True), acceptance_spec=spec)
+    return report
+
+
+def read(path):
+    return json.loads(path.read_text())
+
+
+def corrupt_csv(run, report, table, column, value):
+    path = run / "population" / next(t["path"] for t in report["tables"] if t["name"] == table)
+    with path.open(newline="") as handle:
+        reader = csv.DictReader(handle)
+        fields, values = reader.fieldnames, list(reader)
+    values[0][column] = value
+    with path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fields)
+        writer.writeheader()
+        writer.writerows(values)
+
+
+def test_conditional_date_intersection_infeasibility_and_chunk_stability():
+    registry = Registry()
+    install_builtins(registry)
+    ref = ContractRef("sample_conditional_date", "1")
+    params = {"start": "2024-01-01", "end": "2025-12-31", "min_days": 0}
+    keys, inputs = [1, 2, 1], [{"parent_date": v} for v in ["2022-01-01", "2024-06-30", "2022-01-01"]]
+    whole = sample_records(registry, ref, params, keys, {"seed": 42, "inputs": inputs})
+    split = [sample_records(registry, ref, params, [k], {"seed": 42, "inputs": [i]})[0] for k, i in zip(keys, inputs)]
+    assert whole == split and whole[0] == whole[2]
+    assert all(params["start"] <= r["value"] <= params["end"] and r["value"] >= i["parent_date"] for r, i in zip(whole, inputs))
+    with pytest.raises(ValueError, match="Infeasible conditional date.*empty intersection"):
+        conditional_date_window("2022-01-01", dict(params, max_days=365))
+    with pytest.raises(ValueError, match="Infeasible conditional date"):
+        conditional_date_window("2026-01-01", params)
+    assert conditional_date_window("2025-12-31", params)[0] == conditional_date_window("2025-12-31", params)[1]
+
+
+@pytest.mark.parametrize("key", list(SCENARIOS))
+def test_reference_acceptance_is_sealed_and_uncertified(tmp_path, key):
+    setup = prepared(tmp_path, key)
+    bundle, results, registry, run, spec = setup
+    report = generate(setup)
+    assert report["status"] == "complete" and report["assurance"]["scenario_semantic_status"] == "passed"
+    record = read(run / "population/private/scenario_acceptance.json")
+    assert verify_record(bundle, [r.proposal for r in results], registry, run / "population", spec, record)["validation_eligibility"] == "eligible_for_performed_validations_only"
+    summary = export_ground_truth(bundle, [r.proposal for r in results], registry, run / "population")
+    assert summary["benchmark_status"] == "uncertified"
+    with pytest.raises(ValueError, match="certification is not implemented"):
+        export_ground_truth(bundle, [], registry, run / "population", certified=True)
+    assert inspect(key, run, bundle)["status"] == "passed"
+    if key == "university":
+        assumption = next(r for r in record["requirements"] if r["id"] == "U.seasonality_prior")
+        assert assumption["status"] == "assumption_only"
+
+
+@pytest.mark.parametrize("key,table,column,value,rule", [
+    ("university", "Enrollment", "enrollment_date", "2026-01-01", "U.enrollment_window"),
+    ("industrial", "SensorReading", "temperature_f", "60.00", "I.reading_unit"),
+    ("healthcare", "Department", "department_code", "WRONG", "H.department_code"),
+])
+def test_materialized_corruption_and_stale_approval(tmp_path, key, table, column, value, rule):
+    setup = prepared(tmp_path, key)
+    bundle, results, registry, run, spec = setup
+    report = generate(setup)
+    old = read(run / "population/private/scenario_acceptance.json")
+    corrupt_csv(run, report, table, column, value)
+    new = check_population(bundle, [r.proposal for r in results], registry, run / "population", spec)
+    assert next(r for r in new["requirements"] if r["id"] == rule)["status"] == "failed"
+    with pytest.raises(ValueError, match="Stale or modified"):
+        verify_record(bundle, [r.proposal for r in results], registry, run / "population", spec, old)
+    if key == "university":
+        assert next(c for c in inspect(key, run, bundle)["checks"] if c["check"] == "Enrollment absolute 2024–2025 window")["status"] == "failed"
+
+
+def test_missing_unit_and_mapping_rules_fail_before_population(tmp_path):
+    bundle, results, registry, run, spec = prepared(tmp_path, "industrial")
+    d = next(d for d in registry.data.contracts if d.canonical_unit == "C")
+    d.allowed_variations = []  # Deliberate bad in-memory fixture, not a registry mutation on disk.
+    report = check_plan(bundle, [r.proposal for r in results], registry, spec)
+    assert next(r for r in report["requirements"] if r["id"] == "I.reading_unit")["status"] == "failed"
+    with pytest.raises(ScenarioAcceptanceError, match="I.reading_unit"):
+        populate(bundle, results, registry, run / "bad", acceptance_spec=spec,
+            row_counts={t: v[0] for t, v in SCENARIOS["industrial"]["tables"].items()})
+    assert not (run / "bad").exists()
+    bundle, results, registry, run, spec = prepared(tmp_path, "healthcare")
+    for r in results:
+        r.proposal.dependencies = [op for op in r.proposal.dependencies if op.id != "department_code_from_name"]
+    report = check_plan(bundle, [r.proposal for r in results], registry, spec)
+    assert next(r for r in report["requirements"] if r["id"] == "H.department_code")["status"] == "failed"
+
+
+def test_scope_and_typed_unit_metadata(tmp_path):
+    bundle, results, registry, run, spec = prepared(tmp_path, "industrial")
+    d = next(d for d in registry.data.contracts if d.canonical_unit == "C")
+    assert not variation_errors(d, registry)
+    d.variation_scope = "row"
+    assert any("column scope" in e for e in variation_errors(d, registry))
+    assert unit_metadata("°C", "decimal")["symbol"] == "C"
+    assert unit_metadata("city", "string")["kind"] == "semantic_descriptor"
+    assert unit_metadata("C", "string")["status"] == "unverified"
+    d.variation_scope, d.canonical_unit = "column", "string"
+    assert any("not physical" in e for e in variation_errors(d, registry))
+    bundle, results, registry, run, spec = prepared(tmp_path, "healthcare")
+    city = next(d for d in registry.data.contracts if d.variation_scope == "row")
+    assert not variation_errors(city, registry)
+
+
+def test_unknown_required_and_missing_checks_fail_closed(tmp_path):
+    setup = prepared(tmp_path, "university")
+    bundle, results, registry, run, spec = setup
+    unknown = copy.deepcopy(spec)
+    unknown.requirements[0].kind = "future_unimplemented_rule"
+    report = populate(bundle, results, registry, run / "unknown", row_counts={t: v[0] for t, v in SCENARIOS["university"]["tables"].items()}, acceptance_spec=unknown)
+    assert report["assurance"]["validation_eligibility"] == "blocked"
+    assert report["assurance"]["materialized_counts"]["not_expressible"] == 1
+    assert report["assurance"]["benchmark_status"] == "uncertified"
+    no_population = consolidated_acceptance({"status": "blocked_contracts"}, {}, {}, {})
+    assert no_population["population_structural_status"] == "not_performed"
+    assert no_population["scenario_semantic_status"] == "not_performed"
+    assert not no_population["certified_export_allowed"]
+    report = generate(setup)
+    old = read(run / "population/private/scenario_acceptance.json")
+    changed = copy.deepcopy(old)
+    changed["requirements"].pop()
+    with pytest.raises(ValueError, match="Stale or modified"):
+        verify_record(bundle, [r.proposal for r in results], registry, run / "population", spec, changed)
+    changed_spec = copy.deepcopy(spec)
+    changed_spec.requirements.pop()
+    with pytest.raises(ValueError, match="Stale or modified"):
+        verify_record(bundle, [r.proposal for r in results], registry, run / "population", changed_spec, old)
+
+
+def test_structurally_complete_wrong_unit_remains_uncertified(tmp_path):
+    bundle, results, registry, run, spec = prepared(tmp_path, "industrial")
+    next(d for d in registry.data.contracts if d.canonical_unit == "C").allowed_variations = []
+    report = populate(bundle, results, registry, run / "population",
+        row_counts={t: v[0] for t, v in SCENARIOS["industrial"]["tables"].items()},
+        scenario=scenario_settings("industrial", bundle, reference=False))
+    assert report["status"] == "complete"
+    assert report["assurance"]["scenario_semantic_status"] == "not_performed"
+    record = check_population(bundle, [r.proposal for r in results], registry, run / "population", spec)
+    assert record["summary"]["scenario_semantic_status"] == "failed"
+    assert "I.reading_unit" in record["summary"]["failed_or_missing_check_ids"]
+    assert not record["summary"]["certified_export_allowed"]
+    with pytest.raises(ValueError, match="certification is not implemented"):
+        export_ground_truth(bundle, [r.proposal for r in results], registry, run / "population", certified=True)
+
+
+def test_required_but_not_run_is_not_a_pass(tmp_path, monkeypatch):
+    from contracts import acceptance
+    setup = prepared(tmp_path, "university")
+    bundle, results, registry, run, spec = setup
+    generate(setup)
+    def unavailable(*args):
+        raise OverflowError("Independent checker row limit; not performed")
+    monkeypatch.setattr(acceptance, "_data", unavailable)
+    record = check_population(bundle, [r.proposal for r in results], registry, run / "population", spec)
+    assert record["summary"]["scenario_semantic_status"] == "incomplete"
+    assert record["summary"]["materialized_counts"]["not_performed"] == 3
+    assert record["summary"]["validation_eligibility"] == "blocked"
+
+
+def test_changed_contract_invalidates_record(tmp_path):
+    setup = prepared(tmp_path, "university")
+    bundle, results, registry, run, spec = setup
+    generate(setup)
+    record = read(run / "population/private/scenario_acceptance.json")
+    next(d for d in registry.data.contracts if d.method.id == "sample_conditional_date").parameters["end"].value = "2025-12-30"
+    with pytest.raises(ValueError, match="Stale or modified"):
+        verify_record(bundle, [r.proposal for r in results], registry, run / "population", spec, record)
+
+
+@pytest.mark.parametrize("key,operation,kind", [
+    ("university", "enrollment_after_admission", "temporal"),
+    ("healthcare", "department_code_from_name", "representation"),
+])
+def test_supported_input_operation_kinds_preserve_profile_dependencies(tmp_path, key, operation, kind):
+    from contracts.validator import validate
+    setup = prepared(tmp_path, key)
+    bundle, results, registry, run, spec = setup
+    for result in results:
+        for op in result.proposal.dependencies:
+            if op.id == operation:
+                op.kind = kind
+                binding = next(b for b in result.proposal.bindings if b.column_id == op.outputs[0])
+                registry.get(binding.contract).generation.dependencies.value[0]["kind"] = kind
+    assert all(validate(r.proposal, bundle, registry).executable for r in results)
+    assert generate(setup)["assurance"]["scenario_semantic_status"] == "passed"

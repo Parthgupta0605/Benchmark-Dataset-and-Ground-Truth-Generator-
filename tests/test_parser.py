@@ -2,7 +2,7 @@ from pathlib import Path
 
 import pytest
 
-from lakegen.ontology.parser import parse_ontology
+from ontology.parser import parse_ontology
 
 ONTOLOGIES = Path(__file__).resolve().parents[1] / "ontologies"
 NS = "http://example.org/toy-fibo#"

@@ -1,0 +1,18 @@
+@prefix ex: <urn:archive:> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+ex:Archive a owl:Class .
+ex:Artifact a owl:Class .
+ex:Loan a owl:Class .
+ex:title a owl:DatatypeProperty ; rdfs:domain ex:Archive ; rdfs:range xsd:string .
+ex:opened a owl:DatatypeProperty ; rdfs:domain ex:Archive ; rdfs:range xsd:date .
+ex:label a owl:DatatypeProperty ; rdfs:domain ex:Artifact ; rdfs:range xsd:string .
+ex:mass a owl:DatatypeProperty ; rdfs:domain ex:Artifact ; rdfs:range xsd:decimal .
+ex:issued a owl:DatatypeProperty ; rdfs:domain ex:Loan ; rdfs:range xsd:date .
+ex:days a owl:DatatypeProperty ; rdfs:domain ex:Loan ; rdfs:range xsd:integer .
+ex:daily_rate a owl:DatatypeProperty ; rdfs:domain ex:Loan ; rdfs:range xsd:decimal .
+ex:total a owl:DatatypeProperty ; rdfs:domain ex:Loan ; rdfs:range xsd:decimal .
+ex:loan_archive a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain ex:Loan ; rdfs:range ex:Archive .
+ex:loan_artifact a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain ex:Loan ; rdfs:range ex:Artifact .

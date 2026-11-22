@@ -1,0 +1,27 @@
+@prefix : <https://example.org/local-sensors#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<https://example.org/local-sensors> a owl:Ontology ;
+    rdfs:comment "Small synthetic device/reading example for a live local-model pipeline. Numerical and temporal priors must be declared as assumptions." .
+
+:Device a owl:Class ; rdfs:label "Device" ; rdfs:comment "One sensor device." .
+:Reading a owl:Class ; rdfs:label "Reading" ; rdfs:comment "One recorded sensor measurement." .
+
+:label a owl:DatatypeProperty ; rdfs:domain :Device ; rdfs:range xsd:string ;
+    rdfs:label "Device Label" ; rdfs:comment "Fictional human-readable device label; no real manufacturer data required." .
+:active a owl:DatatypeProperty ; rdfs:domain :Device ; rdfs:range xsd:boolean ;
+    rdfs:label "Active" ; rdfs:comment "Whether a synthetic device is active. Choose and explain an assumed probability." .
+:installed a owl:DatatypeProperty ; rdfs:domain :Device ; rdfs:range xsd:date ;
+    rdfs:label "Installed On" ; rdfs:comment "Calendar installation date in a synthetic cohort. Use an explicit window within 2020 to 2023; no relation to recording time is required beyond that window." .
+:temperature a owl:DatatypeProperty ; rdfs:domain :Reading ; rdfs:range xsd:decimal ;
+    rdfs:label "Temperature Celsius" ; rdfs:comment "Synthetic indoor temperature measurements, roughly centered near 22 Celsius with a spread of a few degrees. Choose a plausible bounded law and decimal precision; these are illustrative priors, not measured statistics." .
+:sampleCount a owl:DatatypeProperty ; rdfs:domain :Reading ; rdfs:range xsd:integer ;
+    rdfs:label "Sample Count" ; rdfs:comment "A positive count of measurements summarized in this reading. Use a modest explicit synthetic integer range." .
+:recorded a owl:DatatypeProperty ; rdfs:domain :Reading ; rdfs:range xsd:dateTime ;
+    rdfs:label "Recorded At" ; rdfs:comment "A timestamp in the synthetic observation window January 2024, UTC. Choose a positive sampling interval in seconds." .
+:site a owl:DatatypeProperty ; rdfs:domain [owl:unionOf (:Device :Reading)] ; rdfs:range xsd:string ;
+    rdfs:label "Site Category" ; rdfs:comment "A small fictional site vocabulary such as Lab, Office, Warehouse, with explicitly chosen frequency weights. The same vocabulary/law is shared across the two classes; individual memberships need not agree across a device link." .
+:device a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain :Reading ; rdfs:range :Device ;
+    rdfs:label "Recorded By" .

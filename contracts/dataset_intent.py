@@ -1,0 +1,107 @@
+"""Reconcile model-authored dataset semantics before committing generation laws."""
+from dataclasses import asdict
+
+
+class HumanReviewRequired(ValueError):
+    def __init__(self, reasons):
+        self.report = {"status": "needs_human_review", "reasons": list(reasons),
+                       "automatic_semantic_fallback": False}
+        super().__init__("Dataset semantics need human review: " + "; ".join(reasons))
+
+
+def reconcile(bundle, plan):
+    """Assignments are provisional in v4; explicit decisions own their outputs."""
+    if plan.version != "4":
+        if plan.decisions or plan.column_reviews or plan.representations or plan.correspondences:
+            raise ValueError("Dataset decisions/reviews/representations require SharedPlan version 4")
+        return plan
+    from .shared_planning import handles
+    if plan.unresolved:
+        raise HumanReviewRequired(plan.unresolved)
+    attrs = handles(bundle)
+    eligible = {h for h, (_, c) in attrs.items() if not c.primary_key and not c.foreign_table}
+    decisions = {}
+    for decision in plan.decisions:
+        if decision.target not in eligible or decision.target in decisions or not decision.rationale.strip():
+            raise ValueError("Dataset decision needs a unique nonstructural target and rationale: " + decision.target)
+        if decision.kind == "representation":
+            raise ValueError("Use representations for occurrence views; decisions select canonical value laws")
+        decisions[decision.target] = decision
+    reviews = {}
+    for review in plan.column_reviews:
+        if review.target not in eligible or review.target in reviews or not review.rationale.strip():
+            raise ValueError("Semantic review needs a unique supplied target and rationale: " + review.target)
+        reviews[review.target] = review
+    if set(reviews) != eligible:
+        raise ValueError("Global semantic review must cover every nonstructural column: " +
+                         ", ".join(sorted(eligible - set(reviews))))
+    reasons = list(plan.unresolved)
+    reasons.extend(r.target + ": " + r.rationale for r in reviews.values() if r.disposition == "unresolved")
+    reasons.extend(d.target + ": " + d.rationale for d in decisions.values() if d.kind == "unsupported_capability")
+    if reasons:
+        raise HumanReviewRequired(reasons)
+    # Resolve ownership before resource preparation and group construction.
+    plan.assignments = [a for a in plan.assignments if a.target not in decisions]
+    covered = {a.target for a in plan.assignments}
+    covered.update(getattr(r, side) for r in plan.relationships if r.kind == "keyed_reuse" for side in ("source", "target"))
+    for target, review in reviews.items():
+        c = attrs[target][1]
+        expected = "decision" if target in decisions else "inherited" if c.entity_path else "resource" if target in covered else None
+        if review.disposition != expected:
+            raise ValueError("Semantic review does not match executable ownership: " + target)
+    for rel in plan.relationships:
+        if rel.source in decisions or rel.target in decisions:
+            raise ValueError("A derived output cannot also be written by a shared relationship: " + rel.id)
+    for target, representation in plan.representations.items():
+        if target not in eligible:
+            raise ValueError("Representation target must be a supplied nonstructural column: " + target)
+    for resource in plan.resources:
+        if set(resource.field_intents) - set(resource.fields) or set(resource.units) - set(resource.fields):
+            raise ValueError("Resource intent/unit metadata references an unknown field: " + resource.id)
+        for field, unit in resource.units.items():
+            from .unit_rules import normalize_unit
+            if resource.fields[field] not in ("integer", "decimal"):
+                raise ValueError("Physical units require numeric resource fields")
+            normalize_unit(unit)
+    return plan
+
+
+def coverage(bundle, plan):
+    from .shared_planning import handles
+    attrs = handles(bundle)
+    return {"version": "1", "status": "model_reviewed" if plan.version == "4" else "legacy_not_reviewed",
+            "reviewed_columns": len(plan.column_reviews),
+            "nonstructural_columns": sum(not c.primary_key and not c.foreign_table for _, c in attrs.values()),
+            "decisions": [asdict(d) for d in plan.decisions], "column_reviews": [asdict(r) for r in plan.column_reviews],
+            "semantic_completeness": "not_proven; review covers declared decisions and supplied columns",
+            "empirical_realism": "not_established"}
+
+
+def relationship_inventory(bundle, plan, *, requirements=None):
+    """Expose all supported axes without manufacturing certified join positives."""
+    from .shared_planning import handles
+    attrs = handles(bundle)
+    by_id = {c.id: h for h, (_, c) in attrs.items()}
+    result = [{"kind": "pk_fk", "source": h, "target": by_id[c.foreign_column],
+               "basis": "schema_reference", "predicate": "equality"}
+              for h, (_, c) in attrs.items() if c.foreign_table]
+    for rel in plan.relationships:
+        views = [plan.representations.get(rel.source), plan.representations.get(rel.target) or rel.rendering]
+        kinds = {view.kind for view in views if view is not None}
+        predicate = "unit_conversion" if "unit" in kinds else (
+            "case_normalized_equality" if "case" in kinds else
+            "mapped_equality" if "mapping" in kinds else "equality")
+        result.append({"id": rel.id, "kind": "shared_entity" if rel.kind == "keyed_reuse" else "value_overlap",
+                       "source": rel.source, "target": rel.target, "predicate": predicate,
+                       "basis": "model_hypothesis", "execution_relationship": rel.kind})
+        if rel.kind == "value_overlap":
+            supplied = any(r.get("source") == rel.source and r.get("target") == rel.target
+                and r.get("metric") == rel.metric and r.get("target_overlap") == rel.target_overlap
+                and r.get("tolerance") == rel.tolerance for r in requirements or [])
+            result[-1]["target_provenance"] = ("user_requirement" if supplied else
+                "model_hypothesis" if requirements is not None else "see_shared_plan_provenance")
+    result.extend({"kind": "value_dependency", "target": d.target, "operation": d.kind,
+                   "sources": [asdict(s) for s in d.sources], "basis": d.provenance_class}
+                  for d in plan.decisions if d.kind not in ("independent", "unsupported_capability"))
+    return {"relationships": result, "certification": "declarations_only",
+            "note": "Formulas/aggregates are value dependencies, not automatically invertible equality joins"}

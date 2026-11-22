@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pytest
 
-from lakegen.ontology.audit import audit, check_invariants
-from lakegen.ontology.parser import parse_ontology
-from lakegen.ontology.schema_builder import BuildConfig, build_schemata
+from ontology.audit import audit, check_invariants
+from ontology.parser import parse_ontology
+from ontology.schema_builder import BuildConfig, build_schemata
 
 ONTOLOGIES = Path(__file__).resolve().parents[1] / "ontologies"
 FILES = sorted(ONTOLOGIES.glob("*.ttl"))
@@ -88,14 +88,14 @@ def test_intersection_domain_does_not_over_attach():
 
 
 def test_explain_covers_every_concept():
-    from lakegen.ontology.explain import explain_concepts
+    from ontology.explain import explain_concepts
     onto = parse_ontology(ONTOLOGIES / "toy_merge_direction.ttl")
     decisions = explain_concepts(onto)
     assert {d.iri for d in decisions} == set(onto.concepts)
 
 
 def test_explain_agrees_with_builder():
-    from lakegen.ontology.explain import explain_concepts
+    from ontology.explain import explain_concepts
     for path in FILES:
         onto = parse_ontology(path)
         schema = build_schemata(onto)
@@ -107,7 +107,7 @@ def test_explain_agrees_with_builder():
 
 
 def test_explain_records_inheritance_source():
-    from lakegen.ontology.explain import explain_concepts
+    from ontology.explain import explain_concepts
     onto = parse_ontology(ONTOLOGIES / "toy_restriction.ttl")
     cfg = BuildConfig(subclass_strategy="duplicate")
     bond = next(d for d in explain_concepts(onto, cfg) if d.label == "Bond")
@@ -176,12 +176,12 @@ def test_deprecated_concepts_are_excluded():
 
 
 def test_cycles_are_detected():
-    from lakegen.ontology.audit import dependency_cycles
+    from ontology.audit import dependency_cycles
     schema = build_schemata(parse_ontology(ONTOLOGIES / "toy_cyclic.ttl"))
     cycles = dependency_cycles(schema)
     assert cycles and {"Account", "Organization"} == set(cycles[0])
 
 
 def test_acyclic_ontology_has_no_cycles():
-    from lakegen.ontology.audit import dependency_cycles
+    from ontology.audit import dependency_cycles
     assert dependency_cycles(build_schemata(parse_ontology(ONTOLOGIES / "toy_paper_fig1.ttl"))) == []

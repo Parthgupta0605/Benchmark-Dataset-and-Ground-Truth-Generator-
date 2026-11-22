@@ -1,11 +1,105 @@
+# Python environments, caches and build products
 __pycache__/
 *.py[cod]
 .pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.tox/
+.nox/
 .venv/
 venv/
-.env
 *.egg-info/
+build/
+dist/
+htmlcov/
+.coverage
+.coverage.*
+coverage.xml
+
+# Local credentials/configuration; portable *.example.json files stay versioned
+.env
+.env.*
+!.env.example
+*.local.json
+configs/local/
+.codex/
+.agents/
+.aws/
+*.pem
+*.key
+
+# Generated datasets, contracts, traces, experiment archives and model caches
+# Keep small checked-in examples and test fixtures outside these directories.
 .llm_cache/
+/contract_runs/
+/corpora/
+/runs/
+/outputs/
+/artifacts/
+/models/
+.pipeline-*/
+.population-*/
+.public-*/
+.backup-*/
+*.last_failure.json
+*.last_failure/
+
+# Large downloaded ontology corpora; retain the small toy_*.ttl fixtures
 ontologies/fibo/
 ontologies/mimic/
-corpora/
+
+# Local editor/OS state and agent handoff notes
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+AGENT_HANDOFF.md
+
+# Curated design references. Historical audits, checkpoints, result narratives,
+# setup diaries and superseded design notes stay local. Add new public docs here.
+/docs/*
+!/docs/CONTRACT_PLANNER_CHAT_CHANGES.md
+!/docs/SEMANTIC_VOCABULARY_PLANNING.md
+!/docs/GROUP_ENTITY_ALIGNMENT.md
+!/docs/SCALAR_OWL_KEYS_AND_INVERSES.md
+!/docs/OPTIONAL_CONTRACT_ASSURANCE.md
+!/docs/CAPABILITY_EXTENSIONS.md
+
+# Public stage/inspection/export commands plus helpers imported by tests.
+# Local comparisons, audit/report builders, experiment launchers and cluster
+# administration scripts stay local. Add new reusable commands to this list.
+/scripts/*
+!/scripts/build_schema.py
+!/scripts/plan_contracts.py
+!/scripts/populate_tables.py
+!/scripts/run_pipeline.py
+!/scripts/pipeline_options.py
+!/scripts/run_local_pipeline.ps1
+!/scripts/inspect_ontology.py
+!/scripts/explain.py
+!/scripts/check_local_model.py
+!/scripts/check_contract_method.py
+!/scripts/check_scenario_acceptance.py
+!/scripts/propose_capability.py
+!/scripts/export_ground_truth.py
+!/scripts/export_ontology_evidence.py
+!/scripts/export_public_tables.py
+# Regression helpers and their transitive imports; these are not core stages.
+!/scripts/run_population_example.py
+!/scripts/run_three_scenario_dry_run.py
+!/scripts/replay_saved_contract_trials.py
+!/scripts/replay_semantic_planning.py
+!/scripts/run_ontology_experiment.py
+!/scripts/hpc/
+/scripts/hpc/*
+!/scripts/hpc/semantic_live.py
+
+# Retain example configs and the two model profiles used by regression tests.
+/configs/*
+!/configs/*.example.json
+!/configs/pragya_qwen38.json
+!/configs/pragya_qwen38_semantic.json
+
+# Old local roadmap and empty repository-root package marker.
+/PLAN.md
+/__init__.py

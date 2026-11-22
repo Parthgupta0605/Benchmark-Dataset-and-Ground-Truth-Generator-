@@ -1,0 +1,10 @@
+{
+  "model": "qwen3:4b-instruct-2507-q4_K_M",
+  "mode": "shared",
+  "base_url": "http://127.0.0.1:11434",
+  "num_ctx": 65536,
+  "max_tokens": 8192,
+  "temperature": 0.0,
+  "thinking": false,
+  "timeout": 1200
+}

@@ -1,0 +1,888 @@
+{
+  "authorship": "Offline assistant-authored generation profiles, revised in the current chat on 15 October 2026. Domain priors are assumptions, not measured distributions.",
+  "methods": [
+    {
+      "id": "fig1_categorical_choice",
+      "version": "1",
+      "purpose": "Deterministically select a synthetic category from the explicitly supplied finite vocabulary. Capacity is the number of distinct choices; no real-data frequencies are claimed.",
+      "outputs": {
+        "value": "string"
+      },
+      "parameter_schema": {
+        "type": "object",
+        "properties": {
+          "choices": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "choices"
+        ],
+        "additionalProperties": false
+      },
+      "imports": [
+        "hashlib"
+      ],
+      "validation_conditions": [
+        "choice_membership"
+      ],
+      "implementation": "import hashlib\ndef generate(context, parameters, entity_keys):\n    rows = []\n    for key in entity_keys:\n        token = str(context.get('seed', 0)) + '|' + str(context.get('contract_id', '')) + '|' + str(key) + '|fig1_categorical_choice@1'\n        digest = hashlib.sha256(token.encode()).hexdigest()\n        value = parameters['choices'][int(digest[:16], 16) % len(parameters['choices'])]\n        rows.append({'value': value})\n    return rows\n"
+    },
+    {
+      "id": "fig1_synthetic_code",
+      "version": "1",
+      "purpose": "Generate an entity-stable synthetic code from an explicit alphabet and length. Finite capacity is len(alphabet)**length; uniqueness is not guaranteed by random hashing.",
+      "outputs": {
+        "value": "string"
+      },
+      "parameter_schema": {
+        "type": "object",
+        "properties": {
+          "alphabet": {
+            "type": "string",
+            "minLength": 2,
+            "maxLength": 64
+          },
+          "length": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32
+          }
+        },
+        "required": [
+          "alphabet",
+          "length"
+        ],
+        "additionalProperties": false
+      },
+      "imports": [
+        "hashlib"
+      ],
+      "validation_conditions": [
+        "alphabet_and_length"
+      ],
+      "implementation": "import hashlib\ndef generate(context, parameters, entity_keys):\n    rows = []\n    alphabet = parameters['alphabet']\n    for key in entity_keys:\n        token = str(context.get('seed', 0)) + '|' + str(context.get('contract_id', '')) + '|' + str(key) + '|fig1_synthetic_code@1'\n        digest = hashlib.sha256(token.encode()).hexdigest()\n        number = int(digest, 16)\n        text = ''\n        for position in range(parameters['length']):\n            text += alphabet[number % len(alphabet)]\n            number = number // len(alphabet)\n        rows.append({'value': text})\n    return rows\n"
+    },
+    {
+      "id": "fig1_security_profile",
+      "version": "1",
+      "purpose": "Jointly generate a fictional ticker and issuer label for the same security entity. The label begins with its synthetic ticker; no factual issuer/ticker correspondence is claimed.",
+      "outputs": {
+        "legal_name": "string",
+        "ticker": "string"
+      },
+      "parameter_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "imports": [
+        "hashlib"
+      ],
+      "validation_conditions": [
+        "security_profile_alignment"
+      ],
+      "implementation": "import hashlib\ndef generate(context, parameters, entity_keys):\n    rows = []\n    alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'\n    for key in entity_keys:\n        token = str(context.get('seed', 0)) + '|' + str(context.get('contract_id', '')) + '|' + str(key) + '|fig1_security_profile@1'\n        digest = hashlib.sha256(token.encode()).hexdigest()\n        ticker = ''.join(alphabet[int(digest[i:i+2], 16) % 26] for i in range(0, 8, 2))\n        rows.append({'legal_name': ticker + ' Example Holdings Ltd.', 'ticker': ticker})\n    return rows\n"
+    },
+    {
+      "id": "fig1_synthetic_gb_iban",
+      "version": "1",
+      "purpose": "Generate GB-shaped synthetic identifiers with a TEST bank component and valid MOD97 check digits. Capacity is 10**14 BBAN numbers. This is not evidence of an allocated bank code or real account.",
+      "outputs": {
+        "value": "string"
+      },
+      "parameter_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "imports": [
+        "hashlib"
+      ],
+      "capacity": 100000000000000,
+      "validation_conditions": [
+        "gb_iban_shape_and_mod97"
+      ],
+      "implementation": "import hashlib\ndef generate(context, parameters, entity_keys):\n    rows = []\n    letters = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'\n    for key in entity_keys:\n        token = str(context.get('seed', 0)) + '|' + str(context.get('contract_id', '')) + '|' + str(key) + '|fig1_synthetic_gb_iban@1'\n        digest = hashlib.sha256(token.encode()).hexdigest()\n        suffix = str(int(digest[:16], 16) % 100000000000000).zfill(14)\n        bban = 'TEST' + suffix\n        rearranged = bban + 'GB00'\n        digits = ''.join(str(letters.index(c) + 10) if c in letters else c for c in rearranged)\n        checksum = str(98 - int(digits) % 97).zfill(2)\n        rows.append({'value': 'GB' + checksum + bban})\n    return rows\n"
+    },
+    {
+      "id": "fig1_synthetic_postal_address",
+      "version": "1",
+      "purpose": "Generate five fictional address components jointly. Locality selects one of 1000 synthetic cities, its region is locality//100, and its five-digit postal code derives from that pair. Multiple addresses may share a locality. No real geographical validity is asserted.",
+      "outputs": {
+        "address_line_1": "string",
+        "address_line_2": "string",
+        "city": "string",
+        "state": "string",
+        "zipcode": "string"
+      },
+      "parameter_schema": {
+        "type": "object",
+        "properties": {},
+        "additionalProperties": false
+      },
+      "imports": [
+        "hashlib"
+      ],
+      "validation_conditions": [
+        "synthetic_address_alignment"
+      ],
+      "implementation": "import hashlib\ndef generate(context, parameters, entity_keys):\n    rows = []\n    for key in entity_keys:\n        token = str(context.get('seed', 0)) + '|' + str(context.get('contract_id', '')) + '|' + str(key) + '|fig1_synthetic_postal_address@1'\n        digest = hashlib.sha256(token.encode()).hexdigest()\n        locality = int(digest[:6], 16) % 1000\n        region = locality // 100\n        house = 1 + int(digest[6:12], 16) % 9999\n        suite = 1 + int(digest[12:16], 16) % 500\n        zipcode = str(region + 10).zfill(2) + str(locality).zfill(3)\n        rows.append({'address_line_1': str(house) + ' Example Street', 'address_line_2': 'Suite ' + str(suite), 'city': 'Example City ' + str(locality), 'state': 'Example Region ' + str(region), 'zipcode': zipcode})\n    return rows\n"
+    }
+  ],
+  "tables": {
+    "Listed Security": {
+      "row_meaning": "one row per synthetic listed-security entity",
+      "columns": {
+        "ID": {
+          "category": "identifier",
+          "method": "entity_identifier",
+          "generation": {
+            "family": "deterministic",
+            "parameter_bindings": {},
+            "conditioning": [],
+            "pattern": {
+              "kind": "integer_entity_identifier"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "unique_per_entity",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": null,
+              "basis": "runtime entity domain"
+            },
+            "dependencies": [],
+            "domain_rationale": "Keys identify entities, so the canonical value follows entity identity rather than a population distribution. Reference columns look up the same target key contract."
+          }
+        },
+        "Account Number": {
+          "category": "identifier_code",
+          "method": "fig1_synthetic_code",
+          "parameters": {
+            "alphabet": "0123456789",
+            "length": 12
+          },
+          "generation": {
+            "family": "algorithmic",
+            "parameter_bindings": {
+              "alphabet": "alphabet",
+              "length": "length"
+            },
+            "conditioning": [],
+            "pattern": {
+              "kind": "numeric_identifier",
+              "regex": "[0-9]{12}",
+              "length": 12
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "natural_repeats",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": 1000000000000,
+              "basis": "10-symbol alphabet raised to 12 positions; hash collisions remain possible"
+            },
+            "dependencies": [],
+            "domain_rationale": "Account identifiers are structured codes, not numerical quantities. A fixed-width digit string preserves leading zeros; this is a synthetic format assumption, not a universal banking format."
+          }
+        },
+        "Currency": {
+          "category": "finite_categorical",
+          "method": "sample_categorical",
+          "parameters": {
+            "values": [
+              "USD",
+              "EUR",
+              "GBP",
+              "INR"
+            ],
+            "weights": [
+              0.55,
+              0.2,
+              0.15,
+              0.1
+            ]
+          },
+          "enum": [
+            "USD",
+            "EUR",
+            "GBP",
+            "INR"
+          ],
+          "generation": {
+            "family": "categorical",
+            "parameter_bindings": {
+              "values": "values",
+              "weights": "weights"
+            },
+            "conditioning": [],
+            "pattern": {
+              "kind": "currency_code",
+              "regex": "[A-Z]{3}"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "natural_repeats",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": 4,
+              "basis": "four categories with nonzero probability"
+            },
+            "dependencies": [],
+            "domain_rationale": "The finite vocabulary and non-uniform frequencies are explicit synthetic priors. Real domain frequencies vary by population; these weights are not claimed to be observed market shares. Compatible uses of this semantic attribute reuse the exact profile."
+          }
+        },
+        "Legal Name": {
+          "category": "name_label",
+          "method": "fig1_security_profile",
+          "output_field": "legal_name",
+          "joint_group": "fig1-security-profile-v1",
+          "generation": {
+            "family": "joint",
+            "parameter_bindings": {},
+            "conditioning": [],
+            "pattern": {
+              "kind": "fictional_issuer_name",
+              "regex": "[A-Z]{4} Example Holdings Ltd\\."
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "natural_repeats",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": 456976,
+              "basis": "four uppercase ticker letters; multiple entities may collide"
+            },
+            "dependencies": [
+              {
+                "kind": "joint",
+                "group_id": "fig1-security-profile-v1",
+                "inputs": []
+              }
+            ],
+            "domain_rationale": "A security's name and ticker must describe the same generated entity. A joint synthetic template preserves their correspondence; it is not a model of real issuer-name or ticker frequency."
+          }
+        },
+        "Sector": {
+          "category": "finite_categorical",
+          "method": "sample_categorical",
+          "parameters": {
+            "values": [
+              "Technology",
+              "Healthcare",
+              "Manufacturing",
+              "Energy"
+            ],
+            "weights": [
+              0.4,
+              0.25,
+              0.2,
+              0.15
+            ]
+          },
+          "enum": [
+            "Technology",
+            "Healthcare",
+            "Manufacturing",
+            "Energy"
+          ],
+          "generation": {
+            "family": "categorical",
+            "parameter_bindings": {
+              "values": "values",
+              "weights": "weights"
+            },
+            "conditioning": [],
+            "pattern": {
+              "kind": "sector_label"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "natural_repeats",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": 4,
+              "basis": "four categories with nonzero probability"
+            },
+            "dependencies": [],
+            "domain_rationale": "The finite vocabulary and non-uniform frequencies are explicit synthetic priors. Real domain frequencies vary by population; these weights are not claimed to be observed market shares. Compatible uses of this semantic attribute reuse the exact profile."
+          }
+        },
+        "Ticker Symbol": {
+          "category": "identifier_code",
+          "method": "fig1_security_profile",
+          "output_field": "ticker",
+          "joint_group": "fig1-security-profile-v1",
+          "generation": {
+            "family": "joint",
+            "parameter_bindings": {},
+            "conditioning": [],
+            "pattern": {
+              "kind": "ticker_code",
+              "regex": "[A-Z]{4}",
+              "length": 4
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "natural_repeats",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": 456976,
+              "basis": "four uppercase ticker letters; multiple entities may collide"
+            },
+            "dependencies": [
+              {
+                "kind": "joint",
+                "group_id": "fig1-security-profile-v1",
+                "inputs": []
+              }
+            ],
+            "domain_rationale": "A security's name and ticker must describe the same generated entity. A joint synthetic template preserves their correspondence; it is not a model of real issuer-name or ticker frequency."
+          }
+        },
+        "listedBy": {
+          "category": "identifier",
+          "method": "entity_identifier",
+          "generation": {
+            "family": "deterministic",
+            "parameter_bindings": {},
+            "conditioning": [],
+            "pattern": {
+              "kind": "integer_entity_identifier"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "unique_per_entity",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": null,
+              "basis": "runtime entity domain"
+            },
+            "dependencies": [],
+            "domain_rationale": "Keys identify entities, so the canonical value follows entity identity rather than a population distribution. Reference columns look up the same target key contract."
+          }
+        }
+      },
+      "joint_groups": [
+        {
+          "id": "fig1-security-profile-v1",
+          "method": "fig1_security_profile",
+          "outputs": {
+            "Legal Name": "legal_name",
+            "Ticker Symbol": "ticker"
+          }
+        }
+      ],
+      "assumptions": [
+        "Account numbers are synthetic 12-digit strings. No uniqueness constraint is inferred for this non-key property.",
+        "Currency and sector vocabularies are bounded synthetic choices, not ontology enumerations or measured distributions.",
+        "Legal names and tickers are fictional and jointly rendered from the same security entity; a matching ticker prefix is a synthetic design choice.",
+        "listedBy follows the converter's explicit FK to Organization.ID; actual security-to-organization memberships remain runtime inputs.",
+        "The shared Sector property IRI does not establish shared entities. The shared Sector contract fixes one vocabulary and probability law; shared entities and overlap remain scenario inputs."
+      ]
+    },
+    "Organization": {
+      "row_meaning": "one row per synthetic organization entity",
+      "columns": {
+        "ID": {
+          "category": "identifier",
+          "method": "entity_identifier",
+          "generation": {
+            "family": "deterministic",
+            "parameter_bindings": {},
+            "conditioning": [],
+            "pattern": {
+              "kind": "integer_entity_identifier"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "unique_per_entity",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": null,
+              "basis": "runtime entity domain"
+            },
+            "dependencies": [],
+            "domain_rationale": "Keys identify entities, so the canonical value follows entity identity rather than a population distribution. Reference columns look up the same target key contract."
+          }
+        },
+        "Earnings": {
+          "category": "numeric_quantity",
+          "method": "sample_lognormal",
+          "parameters": {
+            "mu": 17.2,
+            "sigma": 1.0,
+            "min": 500000,
+            "max": 500000000,
+            "scale": 2
+          },
+          "generation": {
+            "family": "truncated_lognormal",
+            "parameter_bindings": {
+              "mu": "mu",
+              "sigma": "sigma",
+              "min": "min",
+              "max": "max"
+            },
+            "conditioning": [],
+            "pattern": {
+              "kind": "decimal",
+              "scale": 2,
+              "rounding": "half_even",
+              "unit": "unspecified by ontology"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "natural_repeats",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": 49950000001,
+              "basis": "two-decimal grid between the declared bounds"
+            },
+            "dependencies": [],
+            "domain_rationale": "For this explicitly positive-earnings synthetic cohort, a right-skewed magnitude prior gives more small/moderate values and a longer upper tail than uniform sampling. Lognormal shape and log-space parameters are proposed, not fitted or verified financial laws. Other meanings of earnings may include losses and require another contract context."
+          }
+        },
+        "IBAN": {
+          "category": "structured_identifier",
+          "method": "fig1_synthetic_gb_iban",
+          "generation": {
+            "family": "algorithmic",
+            "parameter_bindings": {},
+            "conditioning": [],
+            "pattern": {
+              "kind": "synthetic_iban",
+              "regex": "GB[0-9]{2}TEST[0-9]{14}",
+              "length": 22,
+              "checksum": "MOD97 remainder 1"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "natural_repeats",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": 100000000000000,
+              "basis": "14 synthetic BBAN digits; checksum is determined"
+            },
+            "dependencies": [],
+            "domain_rationale": "IBANs are structured identifiers with check digits. The implementation generates a valid check-digit structure around a fictional TEST bank component; format validity does not establish a real account or allocated bank code."
+          }
+        },
+        "Profit": {
+          "category": "numeric_quantity",
+          "method": "sample_normal",
+          "parameters": {
+            "mean": 20000000,
+            "stddev": 20000000,
+            "min": -50000000,
+            "max": 100000000,
+            "scale": 2
+          },
+          "generation": {
+            "family": "truncated_normal",
+            "parameter_bindings": {
+              "mean": "mean",
+              "stddev": "stddev",
+              "min": "min",
+              "max": "max"
+            },
+            "conditioning": [],
+            "pattern": {
+              "kind": "decimal",
+              "scale": 2,
+              "rounding": "half_even",
+              "unit": "unspecified by ontology"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "natural_repeats",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": 15000000001,
+              "basis": "two-decimal grid between the declared bounds"
+            },
+            "dependencies": [],
+            "domain_rationale": "This illustrative synthetic case uses a symmetric profit prior around a positive center while allowing losses. It demonstrates an executable bounded normal law; it does not assert that profits across real organizations are normally distributed. Cohort, period, and relationship to Earnings are unknown, so no accounting formula is invented."
+          }
+        },
+        "Sector": {
+          "category": "finite_categorical",
+          "method": "sample_categorical",
+          "parameters": {
+            "values": [
+              "Technology",
+              "Healthcare",
+              "Manufacturing",
+              "Energy"
+            ],
+            "weights": [
+              0.4,
+              0.25,
+              0.2,
+              0.15
+            ]
+          },
+          "enum": [
+            "Technology",
+            "Healthcare",
+            "Manufacturing",
+            "Energy"
+          ],
+          "generation": {
+            "family": "categorical",
+            "parameter_bindings": {
+              "values": "values",
+              "weights": "weights"
+            },
+            "conditioning": [],
+            "pattern": {
+              "kind": "sector_label"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "natural_repeats",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": 4,
+              "basis": "four categories with nonzero probability"
+            },
+            "dependencies": [],
+            "domain_rationale": "The finite vocabulary and non-uniform frequencies are explicit synthetic priors. Real domain frequencies vary by population; these weights are not claimed to be observed market shares. Compatible uses of this semantic attribute reuse the exact profile."
+          }
+        },
+        "locatedIn": {
+          "category": "identifier",
+          "method": "entity_identifier",
+          "generation": {
+            "family": "deterministic",
+            "parameter_bindings": {},
+            "conditioning": [],
+            "pattern": {
+              "kind": "integer_entity_identifier"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "unique_per_entity",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": null,
+              "basis": "runtime entity domain"
+            },
+            "dependencies": [],
+            "domain_rationale": "Keys identify entities, so the canonical value follows entity identity rather than a population distribution. Reference columns look up the same target key contract."
+          }
+        }
+      },
+      "assumptions": [
+        "Earnings uses an assumed truncated lognormal law for a positive synthetic cohort; Profit uses an illustrative truncated normal law allowing losses. Shape and parameters are explicit unverified proposals. No accounting period, monetary unit, formula, or statistical dependence is supplied by the ontology.",
+        "IBAN identifiers use a GB-shaped layout and a fictional TEST bank component. A valid checksum is not proof of an allocated bank code or a real account.",
+        "The sector vocabulary is a synthetic choice. The same Sector contract and distribution are reused by both tables; shared values and join ground truth still need scenario construction.",
+        "locatedIn follows the converter's FK to Postal Address.ID; organization-to-address assignments remain runtime inputs."
+      ]
+    },
+    "Postal Address": {
+      "row_meaning": "one row per synthetic postal-address entity",
+      "columns": {
+        "ID": {
+          "category": "identifier",
+          "method": "entity_identifier",
+          "generation": {
+            "family": "deterministic",
+            "parameter_bindings": {},
+            "conditioning": [],
+            "pattern": {
+              "kind": "integer_entity_identifier"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "unique_per_entity",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": null,
+              "basis": "runtime entity domain"
+            },
+            "dependencies": [],
+            "domain_rationale": "Keys identify entities, so the canonical value follows entity identity rather than a population distribution. Reference columns look up the same target key contract."
+          }
+        },
+        "Address Line 1": {
+          "category": "structured_value",
+          "method": "fig1_synthetic_postal_address",
+          "output_field": "address_line_1",
+          "joint_group": "fig1-postal-address-v1",
+          "generation": {
+            "family": "joint",
+            "parameter_bindings": {},
+            "conditioning": [],
+            "pattern": {
+              "kind": "street_line",
+              "regex": "[0-9]+ Example Street"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "natural_repeats",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": 9999,
+              "basis": "finite support of the documented fictional locality/template algorithm"
+            },
+            "dependencies": [
+              {
+                "kind": "joint",
+                "group_id": "fig1-postal-address-v1",
+                "inputs": []
+              }
+            ],
+            "domain_rationale": "City, region and postal code are dependent components, so a joint address method selects one fictional locality and derives compatible components. Street/suite rendering is synthetic. Real geographical distributions are not claimed."
+          }
+        },
+        "Address Line 2": {
+          "category": "structured_value",
+          "method": "fig1_synthetic_postal_address",
+          "output_field": "address_line_2",
+          "joint_group": "fig1-postal-address-v1",
+          "generation": {
+            "family": "joint",
+            "parameter_bindings": {},
+            "conditioning": [],
+            "pattern": {
+              "kind": "suite_line",
+              "regex": "Suite [0-9]+"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "natural_repeats",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": 500,
+              "basis": "finite support of the documented fictional locality/template algorithm"
+            },
+            "dependencies": [
+              {
+                "kind": "joint",
+                "group_id": "fig1-postal-address-v1",
+                "inputs": []
+              }
+            ],
+            "domain_rationale": "City, region and postal code are dependent components, so a joint address method selects one fictional locality and derives compatible components. Street/suite rendering is synthetic. Real geographical distributions are not claimed."
+          }
+        },
+        "City": {
+          "category": "name_label",
+          "method": "fig1_synthetic_postal_address",
+          "output_field": "city",
+          "joint_group": "fig1-postal-address-v1",
+          "generation": {
+            "family": "joint",
+            "parameter_bindings": {},
+            "conditioning": [],
+            "pattern": {
+              "kind": "fictional_city",
+              "regex": "Example City [0-9]+"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "natural_repeats",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": 1000,
+              "basis": "finite support of the documented fictional locality/template algorithm"
+            },
+            "dependencies": [
+              {
+                "kind": "joint",
+                "group_id": "fig1-postal-address-v1",
+                "inputs": []
+              }
+            ],
+            "domain_rationale": "City, region and postal code are dependent components, so a joint address method selects one fictional locality and derives compatible components. Street/suite rendering is synthetic. Real geographical distributions are not claimed."
+          }
+        },
+        "State": {
+          "category": "name_label",
+          "method": "fig1_synthetic_postal_address",
+          "output_field": "state",
+          "joint_group": "fig1-postal-address-v1",
+          "generation": {
+            "family": "joint",
+            "parameter_bindings": {},
+            "conditioning": [],
+            "pattern": {
+              "kind": "fictional_region",
+              "regex": "Example Region [0-9]+"
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "natural_repeats",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": 10,
+              "basis": "finite support of the documented fictional locality/template algorithm"
+            },
+            "dependencies": [
+              {
+                "kind": "joint",
+                "group_id": "fig1-postal-address-v1",
+                "inputs": []
+              }
+            ],
+            "domain_rationale": "City, region and postal code are dependent components, so a joint address method selects one fictional locality and derives compatible components. Street/suite rendering is synthetic. Real geographical distributions are not claimed."
+          }
+        },
+        "Zipcode": {
+          "category": "structured_code",
+          "method": "fig1_synthetic_postal_address",
+          "output_field": "zipcode",
+          "joint_group": "fig1-postal-address-v1",
+          "generation": {
+            "family": "joint",
+            "parameter_bindings": {},
+            "conditioning": [],
+            "pattern": {
+              "kind": "postal_code",
+              "regex": "[0-9]{5}",
+              "length": 5
+            },
+            "nulls": {
+              "rate": 0,
+              "mechanism": "entity_seeded"
+            },
+            "duplicates": {
+              "policy": "natural_repeats",
+              "rate": "implied by the declared law and runtime population",
+              "scope": "canonical_entities"
+            },
+            "cardinality": {
+              "capacity": 1000,
+              "basis": "finite support of the documented fictional locality/template algorithm"
+            },
+            "dependencies": [
+              {
+                "kind": "joint",
+                "group_id": "fig1-postal-address-v1",
+                "inputs": []
+              }
+            ],
+            "domain_rationale": "City, region and postal code are dependent components, so a joint address method selects one fictional locality and derives compatible components. Street/suite rendering is synthetic. Real geographical distributions are not claimed."
+          }
+        }
+      },
+      "joint_groups": [
+        {
+          "id": "fig1-postal-address-v1",
+          "method": "fig1_synthetic_postal_address",
+          "outputs": {
+            "Address Line 1": "address_line_1",
+            "Address Line 2": "address_line_2",
+            "City": "city",
+            "State": "state",
+            "Zipcode": "zipcode"
+          }
+        }
+      ],
+      "assumptions": [
+        "All five address components are generated jointly for the same address entity.",
+        "Cities, regions, streets, and postal codes are fictional. The synthetic locality-to-region/postal-code mapping establishes internal compatibility, not real geographical validity.",
+        "Address Line 2 is populated with a synthetic suite label. No OWL-derived NOT NULL requirement is claimed.",
+        "The template has 1000 city/postal-code pairs; address uniqueness is not imposed on those individual attributes."
+      ]
+    }
+  },
+  "contract_format_version": "0.2"
+}
