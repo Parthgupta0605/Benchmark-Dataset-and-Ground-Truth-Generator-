@@ -9,7 +9,7 @@ from contracts import FakeAdapter, Planner, Registry, adapt_schema, install_buil
 from contracts.demo import demo_bundle, reviewed_profile, reviewed_response
 from contracts.llm import build_request
 from contracts.method_builder import sample_attribute, sample_binding
-from contracts.models import (AttributeContract, Binding, ContractRef, Evidence, Fact, Identity,
+from contracts.models import (AttributeContract, Binding, ContractRef, Evidence, Fact, GenerationPolicy, Identity,
                               Parameter, Proposal)
 from contracts.profiles import distribution_sample_report, profile_issues
 from contracts.registry import contract_id
@@ -182,7 +182,7 @@ def test_missing_profile_is_repaired_instead_of_accepted(tmp_path, registry):
         else:
             assert any(i["code"] == "generation_profile" for i in request.payload["repair"]["errors"])
         return proposal
-    result = Planner(registry, FakeAdapter(respond), tmp_path).plan(demo_bundle(), "persons")
+    result = Planner(registry, FakeAdapter(respond), tmp_path, GenerationPolicy(repair_budget=1)).plan(demo_bundle(), "persons")
     assert result.validation.executable and result.repairs == 1
 
 

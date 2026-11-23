@@ -6,7 +6,7 @@ from typing import Any, Callable, Protocol
 
 from .models import PROTOTYPE_TYPES, Proposal, json_schema, to_json
 
-PROMPT_VERSION = "21"
+PROMPT_VERSION = "23"
 
 
 class ContextBudgetError(ValueError):
@@ -103,11 +103,11 @@ Expose missing implementations/resources. Classifications and statistical choice
 llm_proposed or policy_default, never invented ontology_explicit or schema_explicit facts.
 Explain each synthetic assumption briefly in assumptions. Missing identity or required
 business meaning goes in unresolved. Do not silently relax explicit constraints.
-Example: an explicitly stated quantity*price formula is a formula operation with a
-structured multiply expression and decimal rounding; synthetic bounds are policy choices.
-Ambiguous example: a field called total might include taxes. Without a definition,
-propose a permitted synthetic formula with llm_proposed provenance and an assumption,
-or leave unresolved. Matching name headers do not prove shared semantic identity.
+Represent a source-stated or model-proposed formula using its chosen structured
+operation, input column references and numeric constants. Select business logic from
+evidence or explicitly marked model hypotheses, never from a field label alone.
+Missing or ambiguous semantics remain unresolved. Matching headers do not prove
+shared semantic identity.
 Allowed_variations belong to the canonical attribute contract: each is an executable
 identity, affine conversion, explicit mapping (keys are JSON-encoded canonical values),
 or accepted typed transformation method. Record canonical_unit, output unit, rounding

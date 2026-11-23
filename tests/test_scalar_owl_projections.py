@@ -5,6 +5,7 @@ import csv
 import hashlib
 import json
 from pathlib import Path
+import sqlite3
 
 import pytest
 from rdflib import Graph, OWL, RDF, RDFS, URIRef
@@ -119,6 +120,65 @@ def test_additional_one_to_one_parent_is_injective_and_chunk_invariant(tmp_path)
         assert len({r["certificateFor"] for r in rows["Certificate"]}) == 5
         data.append(rows)
     assert data[0] == data[1] == data[2]
+
+
+def test_shared_copy_uses_one_inverse_reference_for_multiple_fields(tmp_path):
+    _, _, bundle = inputs(SOURCE + """
+        :certificateNumber a owl:DatatypeProperty ; rdfs:domain :Artifact ;
+            rdfs:range xsd:string ; rdfs:label "certificateNumber" .
+        :artifactScore a owl:DatatypeProperty ; rdfs:domain :Artifact ;
+            rdfs:range xsd:integer ; rdfs:label "artifactScore" .
+        :certificateScore a owl:DatatypeProperty ; rdfs:domain :Certificate ;
+            rdfs:range xsd:integer ; rdfs:label "certificateScore" .
+    """)
+    copies = {"Artifact.certificateNumber": "Certificate.number",
+              "Artifact.description": "Certificate.remarks"}
+
+    def respond(request):
+        routes = request.payload["relation_paths"].values()
+        inverse = [p for p in routes if p["from_table"] == "Artifact" and p["to_table"] == "Certificate"]
+        assert len(inverse) == 1 and inverse[0]["reverse_fk_handles"] == ["Certificate.certificateFor"]
+        assert not any(p["from_table"] == "Depot" and p["to_table"] == "Certificate" for p in routes)
+        columns = {}
+        for target in request.payload["column_requirements"]:
+            name = target["target"]
+            if name in copies:
+                columns[name] = {"kind": "copy", "source": {"attribute_ref": copies[name]},
+                                 "rationale": "Copy from the certificate linked to this artifact."}
+            elif name == "Artifact.artifactScore":
+                source = "Certificate.certificateScore"
+                columns[name] = {"kind": "formula", "sources": [{"attribute_ref": source}],
+                                 "expression": {"op": "add", "args": [{"column": source}, {"literal": 1}]},
+                                 "rationale": "Derive a score through the same certificate link."}
+            elif name == "Certificate.certificateScore":
+                columns[name] = {"kind": "independent", "method_id": "sample_integer",
+                                 "parameters": {"min": 10, "max": 50}, "rationale": "Supply source scores."}
+            else:
+                columns[name] = {"kind": "independent", "method_id": "synthetic_name",
+                                 "parameters": {"prefix": "Item"}, "rationale": "Supply source values."}
+        return {"columns": columns, "resources": [], "relationships": [], "unresolved": []}
+
+    provider = FakeAdapter(respond)
+    provider.allow_legacy_shared_plans = False
+    registry = Registry(tmp_path / "registry.json")
+    install_builtins(registry)
+    planner = Planner(registry, provider, tmp_path / "planning", planning_mode="shared")
+    results = planner.plan_bundle(bundle)
+    assert all(result.validation.executable for result in results)
+    fk = next(c for t in bundle.tables for c in t.columns if reference_cardinality(c))
+    folder = tmp_path / "population"
+    report = populate(bundle, results, registry, folder, row_counts={"Artifact": 7, "Certificate": 4, "Depot": 2},
+                      seed=42, chunk_size=2)
+    rows = csvs(folder, report)
+    certificates = {row["certificateFor"]: row for row in rows["Certificate"]}
+    assert len(certificates) == 4
+    for artifact in rows["Artifact"]:
+        certificate = certificates.get(artifact["ID"], {})
+        assert artifact["certificateNumber"] == certificate.get("number", "\\N")
+        assert artifact["description"] == certificate.get("remarks", "\\N")
+        assert artifact["artifactScore"] == (str(int(certificate["certificateScore"]) + 1) if certificate else "\\N")
+    with sqlite3.connect(folder / "private" / "canonical.sqlite3") as db:
+        assert db.execute("SELECT fk, COUNT(*) FROM reverse_references GROUP BY fk").fetchall() == [(fk.id, 4)]
 
 
 def test_membership_override_cannot_break_one_to_one(tmp_path):

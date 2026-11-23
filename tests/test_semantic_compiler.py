@@ -9,7 +9,7 @@ import pytest
 
 from contracts import FakeAdapter, Planner, Registry, install_builtins
 from contracts.llm import LLMResponse
-from contracts.models import (Evidence, Expression, Fact, InputBundle, PlanResult,
+from contracts.models import (Evidence, Expression, Fact, GenerationPolicy, InputBundle, PlanResult,
     Proposal, Identity, InputColumn, InputTable, MethodSpec, OntologyContext, Relationship,
     decode, occurrence_definition, to_json)
 from contracts.population import populate, table_order
@@ -163,8 +163,9 @@ def test_missing_map_and_upstream_diagnostic(tmp_path):
     provider = fixture_provider(bundle, decisions)
     registry = Registry(); install_builtins(registry)
     results = Planner(registry, provider, tmp_path / "run", planning_mode="semantic", acceptance_spec=spec).plan_bundle(bundle)
-    doctor = next(r for r in results if next(t.name for t in bundle.tables if t.id == r.table_id) == "Doctor")
-    assert [i.code for i in doctor.validation.issues] == ["blocked_by_upstream_contract"]
+    assert not results[-1].validation.executable
+    assert all(next(t.name for t in bundle.tables if t.id == r.table_id) != "Doctor" for r in results)
+    assert (tmp_path / "run/pending_review.json").exists()
     assert all(r.payload["table"] != "Doctor" for r in provider.requests)
 
 
@@ -286,7 +287,7 @@ def test_targeted_repair_retains_valid_domain_decisions(tmp_path):
             ds = [SemanticDecision("T.y", "independent", "A corrected synthetic interval.", "sample_integer", parameters={"min": 1, "max": 5})]
         return to_json(SemanticPlan(ds))
     registry = Registry(); install_builtins(registry)
-    result = Planner(registry, FakeAdapter(response), tmp_path, planning_mode="semantic").plan_bundle(bundle)[0]
+    result = Planner(registry, FakeAdapter(response), tmp_path, GenerationPolicy(repair_budget=1), planning_mode="semantic").plan_bundle(bundle)[0]
     assert result.validation.executable and result.repairs == 1
     assert registry.find(columns[0].identity).parameters["max"].value == 4
 

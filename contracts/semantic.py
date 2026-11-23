@@ -19,7 +19,7 @@ from .unit_rules import UNITS, conversion, normalize_unit
 from .capabilities import CapabilityRequest, validate_request
 
 IR_VERSION = "1"
-COMPILER_VERSION = "14"
+COMPILER_VERSION = "15"
 
 
 class SemanticError(ValueError):
@@ -40,12 +40,24 @@ Do not regenerate them. Plan each missing independent canonical law once. Review
 columns together: propose justified mappings, formulas, bounded parent-relative dates,
 correlations and representations rather than default independence. Use accepted generator
 IDs and raw parameters. sources identify known columns and the exact supplied path.
+Return complete decisions: select generators and supply every required parameter.
+When policy permits synthetic assumptions, choose missing bounds, boolean probabilities,
+date/timestamp windows, time steps and weights; document them as model_hypothesis.
+Missing empirical distributions are not missing generator capabilities. Reserve human
+clarification for conflicts, ambiguous required business meaning or unsupported behavior.
 dependent_date uses min_days and optional max_days; source hard windows remain mandatory.
 mapping uses parameters.mapping with raw string pairs. formula expressions use declared
-attribute handles as their column arguments. aggregate uses function and group_ref, a
+attribute handles as their column arguments and declares all inputs in sources.
+aggregate uses parameters.function and top-level group_ref, a
 declared child FK to this table, or group_path, an explicitly supplied forward FK path
 from the source row to this table. Specify aggregate scope and optional aggregate_filter;
 do not infer grouping solely from labels or silently omit ambiguous period semantics.
+An aggregate supplies exactly one structured SourceRef in sources. group_path is a
+JSON list of supplied FK handles, never an arrow-separated string. parameters.scale
+is an integer; parameters.rounding is half_even or half_up. Do not put function,
+source handles, paths or literal parameter values into parameter_bindings: it maps
+method parameter names to contract parameter names. Business formulas and dependencies
+may be justified model hypotheses; never fabricate schema edges or source entailments.
 If there is no eligible path, leave the decision unresolved. Unit rendering selects a registered output_unit, scale
 and rounding, never coefficients. Abbreviations use explicit raw string pairs; unit scope
 is column, abbreviations may use row scope. Representations do not change canonical laws.
@@ -137,23 +149,36 @@ def trusted_inventory(payload):
             "predicate": statement["predicate"], "value": statement["object"], "machine_enforced": False,
             "evidence": {"origin": "ontology_explicit", "source": statement["ntriples"],
                          "rationale": "Source assertion; executable meaning requires a supported scoped rule."}}
-    # Enumerate explicit acyclic FK paths; cap pathological graph expansion.
+    # Reverse traversal is scalar only where the projected FK enforces max-one.
+    from .population_config import has_scalar_inverse
+    neighbors = {table: [] for table in tables}
+    for child, table in tables.items():
+        for c in table["columns"]:
+            parent = c.get("foreign_table")
+            if parent not in tables:
+                continue
+            neighbors[child].append((parent, c["id"], False))
+            if has_scalar_inverse(c):
+                neighbors[parent].append((child, c["id"], True))
+    # Enumerate explicit acyclic scalar paths; cap pathological graph expansion.
     relations = {}
     for start in tables:
-        pending = [(start, [], {start})]
+        pending = [(start, [], [], {start})]
         while pending:
-            owner, path, seen = pending.pop(0)
-            for c in tables[owner]["columns"]:
-                target = c.get("foreign_table")
-                if not target or target not in tables or target in seen:
+            owner, path, reversed_fks, seen = pending.pop(0)
+            for target, fk, reverse in neighbors[owner]:
+                if target in seen:
                     continue
-                route = path + [c["id"]]
+                route = path + [fk]
+                reverse_route = reversed_fks + [fk] if reverse else reversed_fks
                 ref = _token("path_", [start, route])
                 relations[ref] = {"from_table": start, "to_table": target, "fk_columns": route,
-                    "description": " -> ".join(ids[fk] for fk in route)}
+                    "description": " -> ".join(ids[c] + (" (reverse)" if c in reverse_route else "") for c in route)}
+                if reverse_route:
+                    relations[ref]["reverse_fk_columns"] = reverse_route
                 if len(relations) > 2048:
                     raise SemanticError("inventory_limit", "Relationship inventory exceeds 2048 paths; restrict the trusted subgraph")
-                pending.append((target, route, seen | {target}))
+                pending.append((target, route, reverse_route, seen | {target}))
     return {"attributes": attrs, "column_handles": ids, "relations": relations,
         "evidence": evidence, "requirements": rules, "table_id": payload["table"]["id"],
         "source_diagnostics": payload.get("input_unresolved", [])}
@@ -189,7 +214,8 @@ def semantic_context(payload):
             for h, c in attrs.items() if c.get("foreign_table") == current],
         "aggregate_path_candidates": [{"group_path": [inventory["column_handles"][c] for c in path["fk_columns"]],
                                        "source_table": path["from_table"]}
-                                      for path in inventory["relations"].values() if path["to_table"] == current],
+                                      for path in inventory["relations"].values()
+                                      if path["to_table"] == current and not path.get("reverse_fk_columns")],
         "evidence": [{"evidence_id": e, "owner_ref": f["owner"], "attribute_ref": inventory["column_handles"].get(f["owner"]),
             **{k: deepcopy(v) for k, v in f.items() if k != "owner"}} for e, f in inventory["evidence"].items()
             if not e.startswith("axiom_")],
@@ -658,6 +684,9 @@ def compile_semantic(payload, plan, model):
             method = None
             if len(inputs) != 1 or (not d.group_path and d.group_ref not in attrs):
                 raise SemanticError("aggregate_reference", h, h)
+        elif d.kind == "determinant_sample":
+            if not inputs or method != "sample_resource_" + column.dtype:
+                raise SemanticError("invalid_determinant_sampling", "Specify determinants and a typed resource sampler", h)
         elif d.kind not in ("independent", "method"):
             raise SemanticError("unsupported_law", d.kind, h)
         # Hard bounds combine constructively with the selected generator support.
@@ -725,7 +754,7 @@ def compile_semantic(payload, plan, model):
                         raise SemanticError("ambiguous_method_inputs", "Typed input roles need an accepted composition", h, pending=True)
                     mapping[source] = matches[0]
                     remaining.pop(matches[0])
-            elif inputs:
+            elif inputs and d.kind != "determinant_sample":
                 raise SemanticError("unexpected_dependency", "Selected method has no inputs", h)
             else:
                 mapping = {}
@@ -815,7 +844,7 @@ def compile_semantic(payload, plan, model):
                 binding.role = "derived" if op.kind in ("formula", "aggregate") else "conditional"
                 canonical_inputs = [contract_id(decode(Identity, attrs[inventory["column_handles"][c]]["identity"])) for c in op.inputs]
                 definition.generation.dependencies.value = [{"kind": op.kind, "inputs": canonical_inputs}]
-                definition.generation.distribution.conditioning = canonical_inputs if op.kind in ("conditional", "temporal") else []
+                definition.generation.distribution.conditioning = canonical_inputs if op.kind in ("conditional", "temporal", "determinant_sample") else []
                 definition.parameters = op.parameters if op.method else {}
                 if op.kind == "formula" and definition.dtype == "decimal":
                     definition.generation.pattern.value["scale"] = op.parameters["scale"].value

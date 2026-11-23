@@ -325,7 +325,7 @@ def declared_pairs(bundle, proposals, registry, manifest, materialized_tables):
         "model_correspondence_candidates": [{**c, "join_label": "unresolved", "entity_identity_certified": False}
             for p in proposals for c in p.planning.get("correspondence_candidates", [])],
         "accepted_value_dependencies": [{"table_id": p.table_id, "operation": asdict(op),
-            "relationship_strength": "deterministic_declared_function" if op.kind in ("formula", "lookup") or
+            "relationship_strength": "deterministic_declared_function" if op.kind in ("formula", "lookup", "determinant_sample") or
                 (op.method and op.method.id == "lookup_mapping") else "conditional_or_joint_generation_not_a_functional_dependency_claim",
             "row_identity": "not_implied_by_dependency_alone", "join_label": "not_assigned_from_operation_alone"}
             for p in proposals for op in p.dependencies],

@@ -65,6 +65,7 @@ class Planner:
         self.population_hints = population_hints or {}
         self.shared_provider_metadata = []
         self._shared_bundle_key = None
+        self.shared_fallback = None
         if self.planning_mode not in ("semantic", "legacy"):
             raise ValueError("Unknown planning mode")
         if self.shared_planning and self.planning_mode != "semantic":
@@ -82,32 +83,60 @@ class Planner:
         from .llm import LLMRequest
         from .shared_models import SharedPlan, shared_plan_schema
         from .shared_planning import SHARED_PROMPT, validate_shared
+        from .shared_intent import INTENT_PROMPT, INTENT_VERSION, compile_intent, intent_schema, unique_json_object
         from .registry import install_shared_methods
-        from .models import json_schema
         from .vocabulary_preparation import prepare_vocabularies, suggestion_catalog, resource_description, PREPARATION_VERSION
         bundle_key = hashlib.sha256(to_json([asdict(bundle), self.population_hints, PREPARATION_VERSION]).encode()).hexdigest()
         if self.shared_plan is not None and self._shared_bundle_key == bundle_key:
             return self.shared_plan
         self.shared_plan = None
         self.shared_provider_metadata = []
+        self.shared_fallback = None
         install_shared_methods(self.registry)
         recipe_catalog = suggestion_catalog(self.registry)
         # Outputs of this very plan become registry resources. They must not
         # invalidate its cache on reload; executable method changes still do.
         recipe_catalog.pop("shared_resources", None)
+        from .semantic import trusted_inventory
+        inventory = (trusted_inventory(self._payload(bundle, bundle.tables[0]))
+                     if bundle.tables else {"relations": {}})
+        names = {t.id: t.name for t in bundle.tables}
+        handles_by_id = {c.id: t.name + "." + c.name for t in bundle.tables for c in t.columns}
+        relation_paths = {ref: {"from_table": names[path["from_table"]],
+            "to_table": names[path["to_table"]], "fk_handles": [handles_by_id[c] for c in path["fk_columns"]]}
+            for ref, path in inventory["relations"].items()}
+        for ref, path in inventory["relations"].items():
+            if path.get("reverse_fk_columns"):
+                relation_paths[ref]["reverse_fk_handles"] = [handles_by_id[c] for c in path["reverse_fk_columns"]]
+        legacy_fixture = getattr(self.provider, "allow_legacy_shared_plans", False)
+        prompt = SHARED_PROMPT if legacy_fixture else INTENT_PROMPT
+        response_schema = (shared_plan_schema(semantic_only=True, registry=self.registry, bundle=bundle,
+            relation_paths=relation_paths) if legacy_fixture else intent_schema(self.registry, bundle, relation_paths))
         schema_key = hashlib.sha256(to_json({"bundle": asdict(bundle), "policy": asdict(self.policy),
-            "prompt": SHARED_PROMPT, "schema": shared_plan_schema(semantic_only=True, registry=self.registry), "population_hints": self.population_hints,
+            "prompt": prompt, "schema": response_schema, "population_hints": self.population_hints,
+            "intent_compiler": INTENT_VERSION,
             "vocabulary_preparation": PREPARATION_VERSION,
             "generator_catalog": recipe_catalog}).encode()).hexdigest()
         folder = self.output_dir / "shared_planning" / schema_key
         folder.mkdir(parents=True, exist_ok=True)
         cached = folder / "plan.json"
+        fallback_path = folder / "fallback.json"
+        plan = preparation = None
+        raw_intent = None
+
+        def prepare(value):
+            prepared, trace = prepare_vocabularies(bundle, value, self.registry,
+                population_hints=self.population_hints, policy=self.policy)
+            return validate_shared(bundle, prepared, self.registry, population_hints=self.population_hints), trace
+
         if self._shared_input is not None:
             source = "supplied_plan"
             raw_plan = asdict(self._shared_input) if isinstance(self._shared_input, SharedPlan) else self._shared_input
         elif cached.exists():
             source = "cached_plan"
             raw_plan = json.loads(cached.read_text(encoding="utf-8"))
+            if fallback_path.exists():
+                self.shared_fallback = json.loads(fallback_path.read_text(encoding="utf-8"))
         else:
             source = "model_proposal"
             payload = {"tables": [asdict(t) for t in bundle.tables],
@@ -119,21 +148,31 @@ class Planner:
                 "population_hints": self.population_hints}
             if self.acceptance_spec is not None:
                 payload["hard_requirements"] = self.acceptance_spec
-            from .semantic import trusted_inventory
-            # One trusted inventory already spans table_inventory. Rebuilding it
-            # for every table would repeat the entire schema/path enumeration.
-            inventory = (trusted_inventory(self._payload(bundle, bundle.tables[0]))
-                         if bundle.tables else {"relations": {}})
-            names = {t.id: t.name for t in bundle.tables}
-            handles_by_id = {c.id: t.name + "." + c.name for t in bundle.tables for c in t.columns}
-            payload["relation_paths"] = {ref: {"from_table": names[path["from_table"]],
-                "to_table": names[path["to_table"]], "fk_handles": [handles_by_id[c] for c in path["fk_columns"]]}
-                for ref, path in inventory["relations"].items()}
+            payload["relation_paths"] = relation_paths
+            if legacy_fixture:
+                payload["aggregate_routes"] = [{"source_table": route["from_table"],
+                    "output_table": route["to_table"], "group_path": route["fk_handles"]}
+                    for route in relation_paths.values() if not route.get("reverse_fk_handles")]
+            payload["column_requirements"] = [{"target": t.name + "." + c.name,
+                "dtype": c.dtype, "canonical_law": "inherited" if c.entity_path else "model_selects"}
+                for t in bundle.tables for c in t.columns if not c.primary_key and not c.foreign_table]
             payload["structural_joins"] = [{"source": handles_by_id[c.id], "target": handles_by_id[c.foreign_column],
                 "kind": "pk_fk", "predicate": "equality", "provenance": "schema_reference"}
                 for table in bundle.tables for c in table.columns if c.foreign_table]
+            allow_defaults = (not legacy_fixture and self.policy.allow_synthetic_assumptions
+                              and self.policy.allow_model_defaults and self.extension_coordinator is None)
+            hard_requirements = self._payload(bundle, bundle.tables[0]).get("hard_requirements", []) if allow_defaults and bundle.tables else []
+
+            def evaluate(intent, substitutions):
+                compiled = compile_intent(bundle, intent, self.registry, self.population_hints, self.policy,
+                                          relation_paths, schema=response_schema)
+                prepared, trace = prepare(compiled)
+                if allow_defaults:
+                    self._preview_shared(bundle, prepared, substitutions)
+                return compiled, prepared, trace
+
             for attempt in range(self.policy.repair_budget + 1):
-                request = LLMRequest(SHARED_PROMPT, payload, shared_plan_schema(semantic_only=True, registry=self.registry))
+                request = LLMRequest(prompt, payload, response_schema)
                 atomic_json(folder / f"request-{attempt}.json", asdict(request))
                 started = time.monotonic()
                 response = self.provider.complete(request)
@@ -145,12 +184,24 @@ class Planner:
                 self.shared_provider_metadata.append(metadata)
                 atomic_json(folder / f"provider-{attempt}.json", metadata)
                 try:
-                    raw_plan = json.loads(response.text)
-                    if not isinstance(raw_plan, dict):
+                    raw_intent = json.loads(response.text, object_pairs_hook=None if legacy_fixture else unique_json_object)
+                    if not isinstance(raw_intent, dict):
                         raise ValueError("Dataset plan must be a JSON object")
-                    if raw_plan.get("version") != "4" and not getattr(self.provider, "allow_legacy_shared_plans", False):
-                        raise ValueError("New model responses require SharedPlan version 4 with explicit semantic review; supply legacy plans explicitly")
-                    validate_shared(bundle, raw_plan, self.registry, population_hints=self.population_hints, policy=self.policy)
+                    if legacy_fixture:
+                        raw_plan = raw_intent
+                        plan, preparation = prepare(raw_plan)
+                    else:
+                        try:
+                            raw_plan, plan, preparation = evaluate(raw_intent, {})
+                        except (ValueError, TypeError, ArithmeticError) as exc:
+                            if not allow_defaults or "version" in raw_intent:
+                                raise
+                            from .intent_fallback import recover_intent
+                            (raw_plan, plan, preparation), self.shared_fallback = recover_intent(
+                                bundle, raw_intent, self.population_hints, self.policy, response_schema,
+                                evaluate, hard_requirements, exc)
+                            atomic_json(folder / f"fallback-{attempt}.json", self.shared_fallback)
+                    atomic_json(folder / f"compiled-intent-{attempt}.json", raw_plan)
                     break
                 except (ValueError, TypeError) as exc:
                     from .dataset_intent import HumanReviewRequired
@@ -163,15 +214,14 @@ class Planner:
                             "phase": "global_planning", "reasons": [str(exc)], "automatic_semantic_fallback": False})
                         raise
                     payload["repair"] = {"previous_response": response.text, "error": str(exc)}
-        try:
-            prepared, preparation = prepare_vocabularies(bundle, raw_plan, self.registry,
-                population_hints=self.population_hints, policy=self.policy)
-        except (ValueError, TypeError) as exc:
-            atomic_json(self.output_dir / "pending_review.json", getattr(exc, "report", {
-                "status": "needs_human_review", "phase": "vocabulary_preparation", "reasons": [str(exc)],
-                "automatic_semantic_fallback": False}))
-            raise
-        plan = validate_shared(bundle, prepared, self.registry)
+        if plan is None:
+            try:
+                plan, preparation = prepare(raw_plan)
+            except (ValueError, TypeError) as exc:
+                atomic_json(self.output_dir / "pending_review.json", getattr(exc, "report", {
+                    "status": "needs_human_review", "phase": "shared_planning", "reasons": [str(exc)],
+                    "automatic_semantic_fallback": False}))
+                raise
         if len(plan.resources) > self.policy.max_resources or any(
                 (len(r.records) if r.kind == "records" else r.generator.capacity if r.kind == "generator" and r.generator.materialize
                  else sum(len(v) for v in r.components.values())) > self.policy.max_resource_items
@@ -189,8 +239,12 @@ class Planner:
         self.registry.save()
         self.shared_plan = plan
         self._shared_bundle_key = bundle_key
+        if self.shared_fallback is not None:
+            atomic_json(fallback_path, self.shared_fallback)
         atomic_json(cached, raw_plan)
-        atomic_json(self.output_dir / "shared_intent.json", raw_plan)
+        intent_path = self.output_dir / "shared_intent.json"
+        if raw_intent is not None or source != "cached_plan" or not intent_path.exists():
+            atomic_json(intent_path, raw_intent if raw_intent is not None else raw_plan)
         atomic_json(self.output_dir / "vocabulary_preparation.json", preparation)
         atomic_json(self.output_dir / "shared_plan.json", plan)
         from .dataset_intent import coverage, relationship_inventory
@@ -202,7 +256,8 @@ class Planner:
         atomic_json(self.output_dir / "shared_plan_provenance.json", {"source": source, "schema_key": schema_key,
             "provider_metadata": self.shared_provider_metadata,
             "user_required_value_overlaps": self.population_hints.get("required_value_overlaps", []),
-            "resource_versions": [[r.id, r.version] for r in self.registry.data.vocabularies]})
+            "resource_versions": [[r.id, r.version] for r in self.registry.data.vocabularies],
+            **({"model_fallback": self.shared_fallback} if self.shared_fallback is not None else {})})
         atomic_json(self.output_dir / "resource_catalog.json", [asdict(r) for r in self.registry.data.vocabularies])
         from .vocabularies import finite_records
         used_resources = {(a.resource_id, a.resource_version) for a in plan.assignments}
@@ -211,6 +266,38 @@ class Planner:
             for r in self.registry.data.vocabularies if (r.id, r.version) in used_resources and r.kind == "generator" and r.generator.materialize])
         atomic_json(self.output_dir / "generator_catalog.json", generator_catalog(self.registry))
         return plan
+
+    def _preview_shared(self, bundle, plan, substitutions):
+        """Compile and validate the complete candidate without committing contracts."""
+        from copy import copy, deepcopy
+        from .population_plan import build_plan
+        from .registry import install_shared_methods
+        from .semantic import compile_semantic
+        from .shared_runtime import shared_table_order
+
+        candidate = copy(self)
+        candidate.registry = Registry()
+        candidate.registry.data = deepcopy(self.registry.data)
+        candidate.registry.runtime_checks = self.registry.runtime_checks
+        candidate.shared_plan = plan
+        candidate.shared_fallback = {"defaulted_columns": substitutions}
+        for resource in plan.resources:
+            candidate.registry.add_vocabulary(resource)
+        install_shared_methods(candidate.registry)
+        proposals, bindings = [], {}
+        tables = {table.id: table for table in bundle.tables}
+        for table_id in shared_table_order(bundle, plan):
+            table = tables[table_id]
+            proposal, _ = compile_semantic(candidate._payload(bundle, table), {"decisions": []}, "shared model preview")
+            report = validate(proposal, bundle, candidate.registry, self.policy, requirements=self.acceptance_spec)
+            if not report.executable:
+                issues = "; ".join(issue.code + ": " + issue.message for issue in report.issues)
+                raise ValueError(issues)
+            for definition in proposal.definitions:
+                candidate.registry.add_contract(definition)
+            proposals.append(proposal)
+            bindings.update({binding.column_id: binding for binding in proposal.bindings})
+        build_plan(bundle, proposals, bindings)
 
     def _payload(self, bundle, table):
         reused, missing, expected, versions, upgrades, usage = {}, [], {}, {}, [], {}
@@ -289,17 +376,29 @@ class Planner:
                 payload["hard_requirements"] = [asdict(r) for r in spec.requirements]
         if self.shared_plan is not None:
             payload["shared_plan"] = asdict(self.shared_plan)
+            if self.shared_fallback:
+                defaults = self.shared_fallback["defaulted_columns"]
+                payload["policy_default_columns"] = [c.id for c in table.columns if table.name + "." + c.name in defaults]
             payload["shared_resources"] = [asdict(r) for r in self.registry.data.vocabularies]
             from .generation_groups import generation_groups
-            from .vocabularies import finite_records
+            from .vocabularies import finite_records, distinct_field_count
+            from .vocabulary_generators import field_capacities
             payload["shared_group_capacities"] = {}
+            virtual_capacities = {}
             for group in generation_groups(bundle, self.shared_plan):
-                resource = self.registry.vocabulary(group["resource_id"], group["resource_version"])
-                if resource.kind == "generator" and resource.generator.materialize:
+                resource_key = (group["resource_id"], group["resource_version"])
+                resource = self.registry.vocabulary(*resource_key)
+                if resource.kind != "generator":
+                    continue
+                fields = {member["field"] for member in group["members"]}
+                if resource.generator.materialize:
                     bank = finite_records(resource, self.registry)
-                    payload["shared_group_capacities"][group["id"]] = {
-                        field: len({to_json(row[field]) for i, row in enumerate(bank) if not group["weights"] or group["weights"][i] > 0})
-                        for field in {m["field"] for m in group["members"]}}
+                    bounds = {field: distinct_field_count(resource, bank, field, group["weights"]) for field in fields}
+                else:
+                    if resource_key not in virtual_capacities:
+                        virtual_capacities[resource_key] = field_capacities(resource, self.registry)
+                    bounds = {field: virtual_capacities[resource_key][field] for field in fields}
+                payload["shared_group_capacities"][group["id"]] = bounds
             from .generation_groups import GROUP_COMPILER_VERSION
             payload["versions"]["group_compiler"] = GROUP_COMPILER_VERSION
             payload["versions"]["group_compiler_source_sha256"] = hashlib.sha256(
@@ -613,8 +712,27 @@ class Planner:
                     ["preserve FK integrity; no dropped edges"], "whole schema"), str(exc))
                 persist_request(self.output_dir / "capabilities", gap)
                 raise
-            results = [self.plan(bundle, tid) for tid in order]
+            results = []
+            for tid in order:
+                result = self.plan(bundle, tid)
+                results.append(result)
+                if not result.validation.executable and self.policy.repair_budget == 0:
+                    atomic_json(self.output_dir / "pending_review.json", {"status": "needs_human_review",
+                        "phase": "table_planning", "table_id": tid,
+                        "reasons": [issue.code + ": " + issue.message for issue in result.validation.issues],
+                        "automatic_semantic_fallback": False})
+                    return results
             if self.shared_plan is not None:
                 self.compile_dataset(bundle, results)
             return results
-        return [self.plan(bundle, table.id) for table in bundle.tables]
+        results = []
+        for table in bundle.tables:
+            result = self.plan(bundle, table.id)
+            results.append(result)
+            if not result.validation.executable and self.policy.repair_budget == 0:
+                atomic_json(self.output_dir / "pending_review.json", {"status": "needs_human_review",
+                    "phase": "table_planning", "table_id": table.id,
+                    "reasons": [issue.code + ": " + issue.message for issue in result.validation.issues],
+                    "automatic_semantic_fallback": False})
+                break
+        return results

@@ -39,7 +39,7 @@ def test_explicit_metadata_repair_can_clear_or_replace_only_rejected_field(tmp_p
         assert repair['previous_correspondences']==[correspondence(True)]
         return json.dumps({'decisions':[],'correspondences':replacement})
     registry=Registry(); install_builtins(registry)
-    result=Planner(registry,FakeAdapter(respond),tmp_path,planning_mode='semantic').plan(bundle(),'T')
+    result=Planner(registry,FakeAdapter(respond),tmp_path,GenerationPolicy(repair_budget=1),planning_mode='semantic').plan(bundle(),'T')
     assert result.validation.executable and result.repairs==1
     assert [{k:c[k] for k in correspondence()} for c in result.proposal.planning['semantic_plan']['correspondences']]==replacement
     assert registry.find(bundle().tables[0].columns[0].identity).parameters['max'].value==4
@@ -62,7 +62,7 @@ def test_unrelated_metadata_is_preserved_by_numeric_repair(tmp_path,legacy_empty
         changed=correspondence(); changed['rationale']='Unauthorized replacement hypothesis.'
         return json.dumps({'decisions':[decisions()[1]],'correspondences':[] if legacy_empty else [changed]})
     registry=Registry(); install_builtins(registry)
-    result=Planner(registry,FakeAdapter(respond),tmp_path,planning_mode='semantic').plan(bundle(),'T')
+    result=Planner(registry,FakeAdapter(respond),tmp_path,GenerationPolicy(repair_budget=1),planning_mode='semantic').plan(bundle(),'T')
     if legacy_empty:
         assert result.validation.executable
         assert result.proposal.planning['semantic_plan']['correspondences'][0]['rationale']==correspondence()['rationale']

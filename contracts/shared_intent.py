@@ -1,0 +1,508 @@
+"""Compile the model's semantic choices into the versioned shared contract."""
+from collections import defaultdict
+from copy import deepcopy
+from hashlib import sha256
+import math
+
+import networkx as nx
+
+from .dataset_intent import HumanReviewRequired
+from .models import to_json
+from .shared_models import shared_plan_schema
+
+
+INTENT_VERSION = "7"
+INTENT_PROMPT = """Use the ontology and schema as evidence. Return JSON with columns, resources,
+relationships and unresolved. Write one rule in columns for every column_requirements
+target marked model_selects. Primary keys, foreign keys and inherited values are
+planner-owned and may still be inputs.
+
+Find supported dependencies from column meanings, constraints and relationship paths.
+Choose a rule based on how each value is obtained:
+* independent generates the column's own values. Use kind=independent with method_id
+  and parameters from generator_catalog. Use this when no dependency is supported
+  and the column has no shared vocabulary. Choose bounds, dates and weights as synthetic
+  assumptions where allowed.
+* vocabulary samples a typed field from a reusable category domain. Use kind=vocabulary
+  with resource_id and field. In resources, declare id, typed fields and rationale,
+  or select an existing resource. Supply categorical seeds or the field's method_id
+  and parameters under generators. Set examples_complete only for a complete list
+  of joint records. Include sources when a determinant column or tuple fixes the
+  chosen category. Use dependencies for determinants within the resource itself.
+* copy reuses a value from another column. source.attribute_ref must differ from the
+  target and have a compatible type. For cross-table copies use relation_paths from
+  the output table to the source table. Supply source.relation_ref when multiple paths
+  fit. reverse_fk_handles marks an allowed reverse step. Omit role for a copy.
+* formula computes one value from scalar inputs. Use add, subtract, multiply or divide
+  and supply the actual operands in expression.args. Include every referenced column
+  in sources. For scalar cross-table inputs use relation_paths from output to input
+  and select relation_ref if multiple paths fit.
+* aggregate summarizes multiple source rows. Put sum, count, min, max or mean in
+  parameters.function and name one input column in sources. group_path lists FK column
+  handles in order from source to output. Choose it if more than one route fits.
+  State the row or time scope and use aggregate_filter when the scope requires it.
+
+Format examples only. Choose handles and parameters from the supplied task:
+{"kind":"independent","method_id":"sample_datetime","parameters":{"start":"2020-01-01T00:00:00Z","end":"2020-12-31T23:59:59Z","step_seconds":1},"rationale":"Generate an event time within the assumed window."}
+{"kind":"vocabulary","resource_id":"categories","field":"value","rationale":"Sample from the reusable category domain."}
+{"kind":"formula","rationale":"Multiply two scalar values.","sources":[{"attribute_ref":"Entry.x"},{"attribute_ref":"Entry.y"}],"expression":{"op":"multiply","args":[{"column":"Entry.x"},{"column":"Entry.y"}]}}
+{"kind":"aggregate","rationale":"Sum all input rows linked to this output.","sources":[{"attribute_ref":"Entry.amount"}],"parameters":{"function":"sum"},"group_path":["Entry.owner","Owner.summary"]}
+
+Review repeated categorical domains across tables for plausible joins. Give each
+relationship a kind, source, target and rationale. Use keyed_reuse with source_key
+and target_key when aligned entity keys determine the same category. Use value_overlap
+when independent populations can share part of a domain. Propose metric, target_overlap
+and tolerance where the scenario leaves them open. Give both overlap endpoints
+kind=vocabulary with the same resource_id and field. The planner calculates support
+sizes and samples values. Use case, mapping or registered unit views for different
+representations of one canonical value. Record uncertain matches as correspondences.
+Matching labels alone do not establish identity or a functional dependency.
+
+Check that each writable target has a rule and that every proposed overlap has both
+vocabulary bindings. Put unresolved requirements in unresolved. For missing domain
+parameters, use allowed synthetic assumptions and state them in rationale. Return JSON only."""
+
+
+def unique_json_object(pairs):
+    """Reject duplicate column keys before the JSON decoder discards them."""
+    result = {}
+    for name, value in pairs:
+        if name in result:
+            raise ValueError("Duplicate key in model intent: " + name)
+        result[name] = value
+    return result
+
+
+def intent_schema(registry, bundle, relation_paths):
+    """Expose semantic fields and accepted method signatures without runtime wiring."""
+    from .expressions import numeric_expression_schema
+    from .models import json_schema
+    from .semantic_models import SourceRef
+
+    schema = shared_plan_schema(semantic_only=True, registry=registry, bundle=bundle, relation_paths=relation_paths)
+    props = schema["properties"]
+    for name in ("version", "column_reviews"):
+        del props[name]
+    # The other sections may be empty or absent when the dataset does not need them.
+    schema["required"] = ["resources", "columns", "relationships", "unresolved"]
+    resource = props["resources"]["items"]
+    for name in ("version", "evidence", "kind", "field_intents"):
+        del resource["properties"][name]
+    resource["properties"]["id"] = {"type": "string", "minLength": 1, "description": "Local vocabulary name."}
+    resource["properties"]["rationale"] = {"type": "string", "minLength": 1}
+    resource["properties"]["fields"] = {"type": "object", "minProperties": 1,
+        "additionalProperties": {"enum": ["string", "integer"]}}
+    choices = resource["properties"]["generators"]["additionalProperties"]["anyOf"]
+    resource["properties"]["generators"]["additionalProperties"]["anyOf"] = [
+        branch for branch in choices if branch["properties"]["method_id"]["enum"][0] in
+        ("sample_categorical", "formatted_identifier")]
+    resource["properties"]["examples_complete"]["description"] = "True only if examples lists all joint records."
+    resource["required"] = ["id", "fields", "rationale"]
+    assignment = props.pop("assignments")["items"]
+    for name in ("anchor", "group"):
+        del assignment["properties"][name]
+    assignment["required"] = [name for name in assignment["required"] if name not in ("anchor", "resource_version")]
+    assignment["properties"]["resource_version"] = {"type": "string", "minLength": 1,
+        "description": "Only for selecting an existing resource version."}
+    assignment["properties"]["role"] = {"type": "string", "minLength": 1,
+        "description": "Semantic entity role when a row uses this vocabulary more than once."}
+    assignment["properties"]["kind"] = {"enum": ["vocabulary"]}
+    assignment["properties"]["sources"] = {"type": "array", "minItems": 1, "items": json_schema(SourceRef),
+        "description": "Functional dependency. These determinant values fix the selected category."}
+    del assignment["properties"]["target"]
+    assignment["required"] = [name for name in assignment["required"] if name != "target"] + ["kind"]
+    for relationship in props["relationships"]["items"]["oneOf"]:
+        relation = relationship["properties"]
+        for name in ("id", "evidence", "source_distinct", "target_distinct"):
+            del relation[name]
+        relationship["required"] = [name for name in relationship["required"] if name in relation]
+        relationship["description"] = (
+            "Controlled overlap for independent populations. Both columns must use kind=vocabulary "
+            "and name the same resource and field." if relation["kind"]["enum"] == ["value_overlap"]
+            else "The same canonical value for aligned entity keys.")
+    decisions = props.pop("decisions")["items"]["anyOf"]
+    attrs = {t.name + "." + c.name: (t.name, c) for t in bundle.tables for c in t.columns}
+    slots = {h: c for h, (_, c) in attrs.items()
+             if not c.primary_key and not c.foreign_table and not c.entity_path}
+    numeric = [h for h, (_, c) in attrs.items() if c.dtype in ("integer", "decimal")]
+    expression, expression_defs = numeric_expression_schema(numeric)
+    routes_by_owner = defaultdict(set)
+    grouping_routes = defaultdict(list)
+    for route in relation_paths.values():
+        start, end = route["from_table"], route["to_table"]
+        routes_by_owner[start].add(end)
+        if not route.get("reverse_fk_handles"):
+            grouping_routes[start, end].append(route)
+    branches_by_target = {target: [] for target in slots}
+    for decision in decisions:
+        dprops = decision["properties"]
+        candidates = dprops.pop("target").get("enum", slots)
+        decision["required"].remove("target")
+        kinds = dprops["kind"]["enum"]
+        if kinds == ["formula"]:
+            for name in ("group_path", "group_ref", "aggregate_filter"):
+                dprops.pop(name, None)
+            dprops["expression"] = expression
+            schema.setdefault("$defs", {}).update(expression_defs)
+            by_owner = {}
+            for target in candidates:
+                owner = attrs[target][0]
+                if owner not in by_owner:
+                    readable_tables = {owner} | routes_by_owner[owner]
+                    readable = [h for h in numeric if attrs[h][0] in readable_tables]
+                    branch = deepcopy(decision)
+                    branch["properties"]["sources"]["items"]["properties"]["attribute_ref"] = {"enum": readable}
+                    by_owner[owner] = branch
+                branches_by_target[target].append(by_owner[owner])
+        elif kinds == ["aggregate"]:
+            # Only the ordered path belongs in this interface. The planner can
+            # provide it when exactly one declared route fits this table pair.
+            if "group_ref" in decision["required"]:
+                continue
+            for name in ("group_ref", "expression"):
+                dprops.pop(name, None)
+            source_refs = dprops["sources"]["items"]["properties"]["attribute_ref"]["enum"]
+            if len(grouping_routes[attrs[source_refs[0]][0], attrs[candidates[0]][0]]) == 1:
+                decision["required"].remove("group_path")
+            for target in candidates:
+                branches_by_target[target].append(decision)
+        elif len(kinds) > 1:
+            # The previous catch-all let Qwen describe strings/numerics as
+            # conditional dates and let structural targets slip into decisions.
+            kinds = ("dependent_date", "mapping")
+            for kind, dtype in zip(kinds, ("date", "string")):
+                narrowed = deepcopy(decision)
+                narrowed["properties"]["kind"] = {"enum": [kind]}
+                narrowed["properties"]["sources"]["minItems"] = 1
+                narrowed["properties"]["sources"]["maxItems"] = 1
+                narrowed["required"] += ["sources", "parameters"]
+                for target in candidates:
+                    if target in slots and slots[target].dtype == dtype:
+                        branches_by_target[target].append(narrowed)
+        else:
+            for target in candidates:
+                if target in slots:
+                    branches_by_target[target].append(decision)
+    copy = {"type": "object", "additionalProperties": False, "properties": {
+        "kind": {"enum": ["copy"]}, "rationale": {"type": "string", "minLength": 1},
+        "source": json_schema(SourceRef)}, "required": ["kind", "rationale", "source"]}
+    copy["properties"]["source"]["properties"]["role"] = {"type": "null"}
+    for target, column in slots.items():
+        branches_by_target[target].append(copy)
+        if column.dtype in ("string", "integer"):
+            branches_by_target[target].append(assignment)
+    props["columns"] = {"type": "object", "additionalProperties": False,
+        "properties": {h: {"anyOf": branches} for h, branches in branches_by_target.items()},
+        "description": "Exactly one law per writable column. Missing laws are diagnosed by the planner."}
+    # A model reporting a genuine unresolved conflict may leave laws missing.
+    return schema
+
+
+def _overlap_sizes(left, right, capacity, metric, target, tolerance, *,
+                   minimum_left=1, minimum_right=1):
+    """Find feasible distinct counts using bounded support, not population rows."""
+    from .shared_planning import overlap_count
+    left, right = min(left, capacity), min(right, capacity)
+    if minimum_left > left or minimum_right > right:
+        raise ValueError("Vocabulary cannot support the required unique row counts for overlap")
+    if metric not in ("jaccard", "source_containment", "target_containment"):
+        raise ValueError("Unknown overlap metric: " + str(metric))
+    if any(type(x) not in (float, int) or not math.isfinite(x) or not 0 <= x <= 1 for x in (target, tolerance)):
+        raise ValueError("Overlap target and tolerance must be probabilities")
+
+    def nearest(ideal, low, high):
+        if low <= high:
+            yield from sorted({min(high, max(low, n)) for n in (math.floor(ideal), math.ceil(ideal))},
+                              key=lambda n: (abs(n - ideal), n))
+
+    def feasible(a, b):
+        try:
+            shared = overlap_count(a, b, metric, target, tolerance)
+        except ValueError:
+            return False
+        return a + b - shared <= capacity
+
+    if metric == "jaccard":
+        for total in range(left + right, minimum_left + minimum_right - 1, -1):
+            lo, hi = max(minimum_left, total - right), min(left, total - minimum_right)
+            if lo > hi:
+                continue
+            a = min(hi, max(lo, total // 2))
+            for shared in nearest(target * total / (1 + target), max(0, total - capacity), min(a, total - a)):
+                first = min(hi, max(lo, shared, total // 2))
+                if feasible(first, total - first):
+                    return first, total - first
+    else:
+        reverse = metric == "target_containment"
+        denominators, other = (right, left) if reverse else (left, right)
+        min_denominator, min_other = (minimum_right, minimum_left) if reverse else (minimum_left, minimum_right)
+        for side in range(denominators, min_denominator - 1, -1):
+            for shared in nearest(target * side, max(0, side + min_other - capacity), min(side, other)):
+                peer = min(other, capacity - side + shared)
+                pair = (peer, side) if reverse else (side, peer)
+                if feasible(*pair):
+                    return pair
+    raise ValueError("Overlap target is infeasible for the row counts and available vocabulary")
+
+
+def compile_intent(bundle, raw, registry, hints, policy, relation_paths, *, schema=None):
+    """Give model choices deterministic identities and executable coverage."""
+    from jsonschema import Draft202012Validator
+    from .expressions import expression_columns, normalize_expression
+    from .shared_planning import handles
+    from .vocabularies import capacity, distinct_field_count
+    from .vocabulary_preparation import _rows
+
+    error = next(Draft202012Validator(schema or intent_schema(registry, bundle, relation_paths)).iter_errors(raw), None)
+    if error:
+        path = list(error.absolute_path)
+        if len(path) == 2 and path[0] == "columns" and isinstance(error.instance, dict) and error.instance.get("kind") == "formula":
+            expression = error.instance.get("expression")
+            if isinstance(expression, dict) and expression.get("op") in ("aggregate", "sum", "count", "min", "max", "mean"):
+                raise ValueError(f"Model intent {path[1]}: use kind=aggregate and parameters.function for a row summary")
+            try:
+                normalize_expression(expression)
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"Model intent {path[1]}: invalid scalar expression ({exc})") from exc
+        details = error.context
+        if details:
+            # Report a concrete field diagnostic where branch schemas disagree.
+            error = max(details, key=lambda item: len(item.absolute_path))
+        raise ValueError(f"Model intent {error.json_path}: {error.message[:240]}")
+    plan = deepcopy(raw)
+    plan["version"] = "4"
+    if plan["unresolved"]:
+        raise HumanReviewRequired(plan["unresolved"])
+    attrs = handles(bundle)
+    laws = plan.pop("columns")
+    plan["assignments"], plan["decisions"] = [], []
+    for target, law in laws.items():
+        law["target"] = target
+        if law["kind"] == "vocabulary":
+            law.pop("kind")
+            plan["assignments"].append(law)
+        else:
+            if law["kind"] == "copy":
+                source = law.pop("source")
+                if source["attribute_ref"] == target:
+                    raise ValueError("Copy must read another column: " + target)
+                law.update(kind="method", method_id="copy_" + attrs[target][1].dtype, sources=[source])
+            plan["decisions"].append(law)
+    row_counts = {table.id: _rows(table, hints) for table in bundle.tables}
+    desired = min(10**9, max([1, *row_counts.values()]))
+
+    proposed, explicit, existing = {}, {}, defaultdict(list)
+    for resource in registry.data.vocabularies:
+        existing[resource.id].append(resource)
+        explicit[resource.id, resource.version] = resource
+    for resource in plan["resources"]:
+        name = resource["id"]
+        if not name.strip() or name in proposed:
+            raise ValueError("New vocabulary names must be unique and nonempty: " + name)
+        rationale = resource.pop("rationale")
+        resource.setdefault("estimated_size", max(desired, len(resource.get("examples", []))))
+        resource.setdefault("domain", "closed" if resource.get("examples_complete") else "open")
+        resource["kind"] = "semantic"
+        resource["evidence"] = {"origin": "llm_proposed", "source": "shared model intent", "rationale": rationale}
+        resource["field_intents"] = {
+            field: ("identifier" if resource.get("generators", {}).get(field, {}).get("method_id") == "formatted_identifier"
+                    else "categorical")
+            for field in resource["fields"]}
+        fingerprint = {"intent": resource, "bundle": bundle.ontology.content_hash, "population": hints,
+                       "max_resource_items": policy.max_resource_items, "compiler": INTENT_VERSION}
+        resource["version"] = "intent-" + sha256(to_json(fingerprint).encode()).hexdigest()[:16]
+        proposed[name] = resource
+
+    assignments = {}
+    groups = defaultdict(list)
+    decisions = {}
+
+    def resolve_scalar_sources(target, sources):
+        for source in sources:
+            handle = source["attribute_ref"]
+            if handle not in attrs:
+                raise ValueError("Unknown source for " + target + ": " + handle)
+            if source.get("relation_ref") is not None or attrs[target][0].id == attrs[handle][0].id:
+                continue
+            routes = [ref for ref, path in relation_paths.items() if path["from_table"] == attrs[target][0].name
+                      and path["to_table"] == attrs[handle][0].name]
+            if len(routes) != 1:
+                raise HumanReviewRequired(["Select a declared scalar source path for " + target + " -> " + handle])
+            source["relation_ref"] = routes[0]
+
+    for item in plan["decisions"]:
+        target = item["target"]
+        if target in decisions:
+            raise ValueError("Multiple decisions for " + target)
+        decisions[target] = item
+        if item["kind"] == "formula":
+            refs = {source["attribute_ref"] for source in item["sources"]}
+            if refs != set(expression_columns(normalize_expression(item["expression"]))):
+                raise ValueError("Formula sources and expression operands disagree: " + target)
+        if item["kind"] != "aggregate":
+            resolve_scalar_sources(target, item.get("sources", []))
+        if item["kind"] != "aggregate" or item.get("group_path") or item.get("group_ref"):
+            continue
+        source = item["sources"][0]["attribute_ref"]
+        routes = [r["fk_handles"] for r in relation_paths.values()
+                  if r["from_table"] == attrs[source][0].name and r["to_table"] == attrs[target][0].name
+                  and not r.get("reverse_fk_handles")]
+        if len(routes) != 1:
+            raise HumanReviewRequired(["Select the grouping route for " + source + " -> " + target])
+        item["group_path"] = routes[0]
+
+    for item in plan["assignments"]:
+        target, name, field = item["target"], item["resource_id"], item["field"]
+        if target in assignments or target in decisions:
+            raise ValueError("Multiple generation laws for " + target)
+        if target not in attrs:
+            raise ValueError("Unknown assignment target: " + target)
+        table, column = attrs[target]
+        if column.primary_key or column.foreign_table or column.entity_path:
+            raise ValueError("Assignment overrides a structural or inherited column: " + target)
+        version = item.get("resource_version")
+        if version is None and name in proposed:
+            version = proposed[name]["version"]
+        elif version is None and len(existing[name]) == 1:
+            version = existing[name][0].version
+        elif (name, version) not in explicit:
+            raise ValueError("Use a declared vocabulary or select an existing version for " + target)
+        resource = proposed[name] if name in proposed and version == proposed[name]["version"] else explicit[name, version]
+        fields = resource["fields"] if isinstance(resource, dict) else resource.fields
+        if fields.get(field) != column.dtype:
+            raise ValueError(f"Vocabulary field {name}.{field} is unknown or incompatible with {target}")
+        item["resource_version"] = version
+        sources = item.pop("sources", None)
+        if sources:
+            if item.get("role"):
+                raise ValueError("A determinant-based vocabulary law does not need a row role: " + target)
+            resolve_scalar_sources(target, sources)
+            decision = {"target": target, "kind": "determinant_sample", "rationale": item["rationale"],
+                        "sources": sources, "method_id": "sample_resource_" + column.dtype,
+                        "parameters": {"resource_id": name, "resource_version": version, "field": field,
+                                       "group": "determinant:" + field, "weights": item.get("weights", [])},
+                        "unique": item.get("unique", False), "null_rate": item.get("null_rate", 0)}
+            decisions[target] = decision
+            plan["decisions"].append(decision)
+            continue
+        assignments[target] = item
+        groups[table.id, name, version, item.pop("role", None), to_json(item.get("weights", []))].append(item)
+    plan["assignments"] = list(assignments.values())
+
+    overlaps = {}
+    for rel in plan["relationships"]:
+        rel["id"] = "rel_" + sha256(to_json([rel[k] for k in ("kind", "source", "target")]).encode()).hexdigest()[:20]
+        if rel["kind"] == "value_overlap":
+            pair = rel["source"], rel["target"]
+            if pair in overlaps or pair[::-1] in overlaps:
+                raise ValueError("Duplicate overlap declaration: " + " -> ".join(pair))
+            overlaps[pair] = rel
+    declared_overlaps = hints.get("required_value_overlaps", [])
+    for requirement in declared_overlaps:
+        if not isinstance(requirement, dict) or set(requirement) != {"source", "target", "metric", "target_overlap", "tolerance"}:
+            raise ValueError("Invalid required value-overlap scenario")
+        pair = requirement["source"], requirement["target"]
+        rel = overlaps.get(pair) or overlaps.pop(pair[::-1], None)
+        if rel is None:
+            rel = {"id": "required_" + sha256(to_json(requirement).encode()).hexdigest()[:20],
+                   "kind": "value_overlap", "rationale": "Explicit population overlap requirement"}
+            plan["relationships"].append(rel)
+        rel.update(requirement)
+        rel["evidence"] = {"origin": "schema_explicit", "source": "population_hints.required_value_overlaps",
+                           "rationale": "Preserve the supplied overlap target and tolerance"}
+        overlaps[pair] = rel
+
+    overlap_anchors = set()
+    for (left, right), rel in overlaps.items():
+        signature = lambda a: (a["resource_id"], a["resource_version"], a["field"])
+        if left not in assignments or right not in assignments or signature(assignments[left]) != signature(assignments[right]):
+            raise ValueError("Overlap endpoints must be assigned to the same vocabulary field: " + left + " -> " + right)
+        name, version, field = signature(assignments[left])
+        budget = min(policy.max_resource_items, 10000)
+        resource = proposed.get(name)
+        if resource and resource["version"] == version:
+            examples = resource.get("examples", [])
+            generator = resource.get("generators", {}).get(field, {})
+            if resource.get("examples_complete") or (resource["domain"] == "closed" and not resource.get("generators")):
+                budget = min(budget, len({to_json(row[field]) for row in examples if field in row}))
+            elif generator.get("method_id") == "sample_categorical":
+                p = generator["parameters"]
+                budget = min(budget, len({to_json(v) for v, w in zip(p["values"], p["weights"]) if w > 0}))
+            elif generator.get("method_id") == "formatted_identifier":
+                p = generator["parameters"]
+                budget = min(budget, len(p["alphabet"]) ** p["width"] - p["start"])
+        else:
+            resource = explicit[name, version]
+            budget = min(budget, distinct_field_count(resource, resource.records, field) if resource.kind == "records" else capacity(resource))
+        # A unique endpoint must have one distinct support value per row.
+        counts = [row_counts[attrs[h][0].id] for h in (left, right)]
+        minima = [count if assignments[h].get("unique") or any(f.predicate == "unique" and f.value is True
+                   for f in attrs[h][1].facts) else 1 for h, count in zip((left, right), counts)]
+        try:
+            rel["source_distinct"], rel["target_distinct"] = _overlap_sizes(
+                *counts, budget, rel.get("metric", "jaccard"), rel["target_overlap"], rel.get("tolerance", 0),
+                minimum_left=minima[0], minimum_right=minima[1])
+        except ValueError as exc:
+            raise ValueError(f"{left} -> {right}: {exc}") from exc
+        overlap_anchors.update((left, right))
+
+    for (_, name, version, role, _), members in groups.items():
+        resource = proposed.get(name)
+        if not resource or resource["version"] != version:
+            resource = explicit[name, version]
+            dependencies = resource.dependencies
+            joint = resource.kind == "records"
+            method_inputs = {field: list(step.inputs.values()) for step in resource.generator.steps for field in step.outputs} if resource.generator else {}
+        else:
+            dependencies = resource.get("dependencies", {})
+            joint = resource.get("examples_complete", False)
+            method_inputs = {field: list(generator.get("inputs", {}).values())
+                             for field, generator in resource.get("generators", {}).items()}
+        graph = nx.Graph((field, dep) for field, inputs in dependencies.items() for dep in inputs)
+        graph.add_edges_from((field, source) for field, inputs in method_inputs.items() for source in inputs)
+        graph.add_nodes_from(a["field"] for a in members)
+        fields = {field: min(component) for component in nx.connected_components(graph) for field in component}
+        selection_groups = defaultdict(list)
+        for item in members:
+            selection_groups["joint" if joint else fields[item["field"]]].append(item)
+        selections = []
+        for selection in selection_groups.values():
+            selected_fields = {item["field"] for item in selection}
+            if len(selected_fields) == len(selection):
+                selections.append(selection)
+            elif len(selected_fields) == 1 and role is None:
+                selections.extend([item] for item in selection)
+            else:
+                raise HumanReviewRequired(["Distinguish the entity roles for " + ", ".join(a["target"] for a in selection)])
+        determinant_roots = {source for inputs in dependencies.values() for source in inputs} - dependencies.keys()
+        for selection in selections:
+            required = [a for a in selection if a["target"] in overlap_anchors]
+            if len(required) > 1:
+                raise ValueError("One coherent vocabulary group needs multiple overlap anchors")
+            anchor = required[0] if required else min(selection,
+                key=lambda a: (a["field"] not in determinant_roots, a["target"]))
+            group_id = "intent_" + sha256(to_json(sorted(a["target"] for a in selection)).encode()).hexdigest()[:16]
+            for item in selection:
+                item.update(group=group_id, anchor=item is anchor)
+
+    coverage = {target: ("decision", item["rationale"]) for target, item in decisions.items()}
+    coverage.update({target: ("resource", item["rationale"]) for target, item in assignments.items()})
+    for rel in plan["relationships"]:
+        if rel["kind"] == "keyed_reuse":
+            for endpoint in (rel["source"], rel["target"]):
+                coverage.setdefault(endpoint, ("resource", rel["rationale"]))
+    reviews, missing = [], []
+    for target, (_, column) in attrs.items():
+        if column.primary_key or column.foreign_table:
+            continue
+        if column.entity_path:
+            coverage.setdefault(target, ("inherited", "Inherited through the declared entity path"))
+        if target not in coverage:
+            missing.append(target)
+        else:
+            disposition, rationale = coverage[target]
+            reviews.append({"target": target, "disposition": disposition, "rationale": rationale})
+    if missing:
+        raise ValueError("Missing generation laws: " + ", ".join(missing))
+    plan["column_reviews"] = reviews
+    return plan

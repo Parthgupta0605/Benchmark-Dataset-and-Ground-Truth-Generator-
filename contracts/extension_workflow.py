@@ -30,15 +30,18 @@ class ExtensionCompletion:
 
 
 class ExtensionCoordinator:
-    def __init__(self, provider, reviewer=None, *, max_extensions=3):
+    def __init__(self, provider, reviewer=None, *, max_extensions=3, repair_budget=0):
         if type(max_extensions) is not int or not 1 <= max_extensions <= 10:
             raise ValueError("Extension limit must be 1..10")
+        if type(repair_budget) is not int or not 0 <= repair_budget <= 10:
+            raise ValueError("Extension repair budget must be 0..10")
+        self.repair_budget = repair_budget
         self.provider, self.reviewer, self.max_extensions = provider, reviewer, max_extensions
         self._events, self._attempts = {}, {}
 
     def resolve(self, registry, gap, payload, original, directory):
         previous = None
-        for attempt in range(2):
+        for attempt in range(self.repair_budget + 1):
             trial = Path(directory) / f"proposal_{attempt}"
             try:
                 return self._resolve_attempt(registry, gap, payload, original, trial, previous)
@@ -49,7 +52,7 @@ class ExtensionCoordinator:
                 previous = {"errors": [str(exc)], "previous_response": prior.read_text(encoding="utf-8") if prior.exists() else None,
                     "instruction": "Repair the proposal and binding while preserving the intended law and source constraints; do not change the target."}
                 atomic_json(trial / "proposal_rejection.json", previous)
-                if attempt:
+                if attempt == self.repair_budget:
                     raise SemanticError("extension_proposal_invalid", str(exc), original["target"], pending=True) from exc
 
     def _resolve_attempt(self, registry, gap, payload, original, directory, repair=None):

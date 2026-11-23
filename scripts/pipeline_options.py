@@ -35,17 +35,21 @@ def add_model_options(parser):
     parser.add_argument("--num-thread", type=int)
     parser.add_argument("--presence-penalty", type=float)
     parser.add_argument("--thinking", action=argparse.BooleanOptionalAction, default=False)
+    parser.add_argument("--evidence-transport", choices=["lossless", "off"], default="lossless",
+                        help="lossless compacts complete RDF evidence and repeated schema fragments; off sends the original request")
 
 
 def add_policy_options(parser):
     parser.add_argument("--policy", type=Path, help="GenerationPolicy JSON")
-    parser.add_argument("--repair-budget", type=int, help="override policy model-repair budget (0..10)")
+    parser.add_argument("--repair-budget", type=int, help="explicitly authorize automatic model repairs (0..10); default 0, including with an older policy file")
     parser.add_argument("--max-resources", type=int, help="override policy shared-resource count limit")
     parser.add_argument("--max-resource-items", type=int, help="override policy bounded vocabulary item limit")
 
 
 def generation_policy(args):
     policy = decode(GenerationPolicy, read_json(args.policy)) if args.policy else GenerationPolicy()
+    # A historical policy file must not silently authorize new model calls.
+    policy.repair_budget = 0
     for name in ("repair_budget", "max_resources", "max_resource_items"):
         value = getattr(args, name, None)
         if value is not None:
@@ -58,6 +62,18 @@ def planning_hints(args):
     if not isinstance(hints, dict):
         raise ValueError("Population hints must be a JSON object")
     return {**hints, "default_rows": args.rows, "row_counts": read_json(args.row_counts) or {}}
+
+
+def model_transport(provider, args):
+    if args.evidence_transport == "off":
+        return provider
+    # A factory can implement a local decision function that consumes the
+    # logical LLMRequest directly. Preserve that interface unless its returned
+    # provider explicitly accepts the lossless wire representation.
+    if getattr(args, "provider", None) and not getattr(provider, "supports_evidence_transport", False):
+        return provider
+    from contracts.providers.complete_evidence import CompleteEvidenceAdapter
+    return CompleteEvidenceAdapter(provider, args.out / "prompt_projection")
 
 
 def export_inputs(out, schema, bundle, schema_audit, load_report):

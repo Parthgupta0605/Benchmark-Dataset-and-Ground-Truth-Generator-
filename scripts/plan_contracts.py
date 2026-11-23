@@ -18,7 +18,7 @@ from ontology.loader import build_catalog
 from contracts.providers.ollama import OllamaAdapter
 from contracts.providers.profile import apply_profile
 from scripts.pipeline_options import (add_model_options, add_policy_options, check_output_directory,
-    export_contracts, generation_policy, local_object, read_json, planning_hints)
+    export_contracts, generation_policy, local_object, read_json, planning_hints, model_transport)
 
 
 def _run():
@@ -81,9 +81,11 @@ def _run():
             timeout=args.timeout, seed=args.seed, mode="semantic" if args.mode == "shared" else args.mode,
             trace_dir=args.out / "model_calls", temperature=args.temperature, top_p=args.top_p,
             presence_penalty=args.presence_penalty, thinking=args.thinking, num_thread=args.num_thread)
+    provider = model_transport(provider, args)
     policy = generation_policy(args)
     atomic_json(args.out / "policy.json", policy)
     atomic_json(args.out / "model.json", {"provider_factory": args.provider, "offline_demo": args.demo,
+        "evidence_transport": args.evidence_transport,
         "model": args.model if not args.demo and not args.provider else None,
         "base_url": args.base_url if not args.demo and not args.provider else None,
         "mode": args.mode, "num_ctx": args.num_ctx, "max_tokens": args.max_tokens,
@@ -103,7 +105,8 @@ def _run():
     coordinator = None
     if args.enable_extensions:
         from contracts.extension_workflow import ExtensionCoordinator
-        coordinator = ExtensionCoordinator(provider, local_object(args.extension_reviewer)() if args.extension_reviewer else None)
+        coordinator = ExtensionCoordinator(provider, local_object(args.extension_reviewer)() if args.extension_reviewer else None,
+                                           repair_budget=policy.repair_budget)
     planner = Planner(registry, provider, args.out, policy,
         planning_mode=args.planning_mode or (args.mode if args.mode in ("semantic", "shared") else None),
         extension_coordinator=coordinator,

@@ -39,7 +39,7 @@ def setup_case(tmp_path, *, reviewer=True, direct=False, variant=None, repairabl
             reviewer='independent-test-reviewer',artifact_dir=directory,inventory=trusted_inventory(payload))
     callback=review if reviewer is True else reviewer if callable(reviewer) else None
     planner=Planner(registry,provider,tmp_path/'planning',GenerationPolicy(repair_budget=0),planning_mode='semantic',
-        extension_coordinator=ExtensionCoordinator(provider,callback))
+        extension_coordinator=ExtensionCoordinator(provider,callback,repair_budget=1 if repairable else 0))
     return bundle,registry,planner,calls
 
 
@@ -74,8 +74,9 @@ def test_generated_but_unaccepted_method_does_not_execute_or_populate(tmp_path,r
     results=planner.plan_bundle(bundle)
     assert not results[0].validation.executable
     assert registry.method(ContractRef('weighted_mod10_code','1')) is None
-    assert len(calls)==(3 if callable(reviewer) else 2)
-    assert any(i.code=='blocked_by_upstream_contract' for i in results[1].validation.issues)
+    assert len(calls)==2
+    assert len(results)==1  # Stop before asking for any downstream table.
+    assert (tmp_path/'planning/pending_review.json').exists()
     assert list((tmp_path/'planning').rglob('extensions/01/proposal_0/response.txt'))
     with pytest.raises(ValueError,match='complete proposal|unready'):
         populate(bundle,results,registry,tmp_path/'population',row_count=4)

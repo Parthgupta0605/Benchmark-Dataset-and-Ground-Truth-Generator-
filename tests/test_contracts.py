@@ -128,14 +128,14 @@ def test_repair_receives_previous_response_and_precise_errors(tmp_path, registry
         assert "persons" in request.payload["repair"]["previous_response"]
         return reviewed_response(request)
     provider = FakeAdapter(respond)
-    result = Planner(registry, provider, tmp_path).plan(demo_bundle(), "persons")
+    result = Planner(registry, provider, tmp_path, GenerationPolicy(repair_budget=1)).plan(demo_bundle(), "persons")
     assert result.repairs == 1 and result.validation.executable
     assert len(provider.requests) == 2
 
 
 def test_repair_budget_is_bounded(tmp_path, registry):
     provider = FakeAdapter(["not json"] * 3)
-    result = Planner(registry, provider, tmp_path).plan(demo_bundle(), "persons")
+    result = Planner(registry, provider, tmp_path, GenerationPolicy(repair_budget=2)).plan(demo_bundle(), "persons")
     assert result.validation.status == "failed" and result.repairs == 2
     assert len(provider.requests) == 3
     assert not registry.data.contracts

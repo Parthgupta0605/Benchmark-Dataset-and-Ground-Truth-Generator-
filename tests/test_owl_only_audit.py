@@ -12,7 +12,7 @@ from rdflib import Graph, OWL, RDF, RDFS, URIRef
 
 from contracts import FakeAdapter, Planner
 from contracts.demo import reviewed_profile
-from contracts.models import (AttributeContract, Binding, ContractRef, Dependency, Evidence,
+from contracts.models import (AttributeContract, Binding, ContractRef, Dependency, Evidence, GenerationPolicy,
     Fact, Identity, InputBundle, InputColumn, InputTable, OntologyContext, OccurrenceRepresentation, Parameter, Variation, to_json)
 from contracts.population import populate
 from contracts.registry import contract_id
@@ -244,7 +244,7 @@ def test_correspondence_survives_targeted_semantic_repair(tmp_path):
     broken[0].parameters = {"values": ["A", "B"], "weights": [1]}
     c = CorrespondenceDecision(good[0].target, other.name + ".Category", "property_meaning", "An uncertain alignment; no copy rule.")
     provider = FakeAdapter([SemanticPlan(broken, correspondences=[c]), SemanticPlan([good[0]])])
-    result = Planner(registry, provider, tmp_path / "repair", planning_mode="semantic").plan(bundle, table.id)
+    result = Planner(registry, provider, tmp_path / "repair", GenerationPolicy(repair_budget=1), planning_mode="semantic").plan(bundle, table.id)
     assert result.validation.executable, asdict(result.validation)
     assert len(provider.requests) == 2 and result.proposal.planning["correspondence_candidates"]
 

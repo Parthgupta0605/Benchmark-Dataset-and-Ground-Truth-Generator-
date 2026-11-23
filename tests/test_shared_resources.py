@@ -340,14 +340,17 @@ def test_keyed_reuse_compares_numeric_keys_by_value(tmp_path):
 def test_shared_provider_mode_uses_native_semantic_transport_once(tmp_path):
     from contracts.providers.ollama import OllamaAdapter
     data, shared = overlap_fixture()
-    from contracts.models import decode
-    from contracts.shared_models import ColumnReview
-    from contracts.vocabulary_preparation import resource_description
-    resource = decode(Vocabulary, resource_description(shared.resources[0]))
-    resource.field_intents = {"code": "identifier", "locality": "categorical", "region": "categorical"}
-    shared.resources, shared.version = [resource], "4"
-    shared.column_reviews = [ColumnReview(t.name + "." + c.name, "resource", "Reviewed compatible tuple selection")
-                             for t in data.tables for c in t.columns if not c.primary_key]
+    resource = shared.resources[0]
+    raw = {
+        "resources": [{"id": resource.id, "fields": resource.fields, "examples": resource.records,
+                       "examples_complete": True, "dependencies": resource.dependencies,
+                       "rationale": "Reuse coherent location records"}],
+        "columns": {a.target: {"kind": "vocabulary", "resource_id": a.resource_id, "field": a.field,
+                               "rationale": a.rationale} for a in shared.assignments},
+        "unresolved": [],
+        "relationships": [{k: v for k, v in asdict(r).items() if k in (
+            "kind", "source", "target", "rationale", "metric", "target_overlap", "tolerance")} for r in shared.relationships],
+    }
     class OfflineTransport(OllamaAdapter):
         def __init__(self):
             super().__init__(mode="shared")
@@ -356,11 +359,6 @@ def test_shared_provider_mode_uses_native_semantic_transport_once(tmp_path):
         def _chat(self, system, payload, schema):
             assert "attribute_handles" in payload
             self.calls += 1
-            raw = asdict(shared)
-            raw["resources"] = [resource_description(resource)]
-            for relation in raw["relationships"]:
-                for key in ("source_key_path", "target_key_path", "alignment_target"):
-                    relation.pop(key)
             from jsonschema import Draft202012Validator
             Draft202012Validator(schema).validate(raw)
             return to_json(raw), {"model": "offline-transport-fixture"}

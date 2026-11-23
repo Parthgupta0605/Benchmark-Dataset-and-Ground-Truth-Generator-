@@ -50,7 +50,8 @@ If a generator is missing, new_method may contain a versioned Python MethodSpec 
 generate(context, parameters, entity_keys). It will remain pending until checked. Custom
 methods also need family, parameter_bindings and capacity (null if runtime dependent).
 For a real arithmetic dependency use formula={inputs:[column IDs],expression:{op,args},
-scale:2,rounding:"half_even"}; method_id must be null. No invented accounting formulas.
+scale:2,rounding:"half_even"}; method_id must be null. State evidence or a justified
+model hypothesis for the computation; leave ambiguous semantics unresolved.
 Parameters are RAW values: {"probability_true":0.8}, {"prefix":"Entity"},
 {"start":"2020-01-01","end":"2023-12-31"}. Never wrap them in value/type/evidence objects.
 For sample_datetime use e.g. {"start":"2000-01-01T00:00:00Z","end":"2000-01-02T00:00:00Z","step_seconds":60};
@@ -201,7 +202,7 @@ def profile_for(decision, dtype, ev, *, key=False):
         family = "uniform_" + dtype
         bindings = {name: name for name in params}
         capacity = temporal_grid(dtype, params)[2]
-    elif method in ("sample_conditional_date", "lookup_mapping"):
+    elif method in ("sample_conditional_date", "lookup_mapping") or (method and method.startswith("copy_")):
         family, bindings, capacity = "conditional", {name: name for name in params}, None
     elif decision.formula:
         family, bindings, capacity = "derived", {}, None
@@ -242,7 +243,9 @@ def assemble_proposal(payload, decisions, model):
                 decision = decode(GenerationDecision, decisions[column.id])
                 if decision.method_id == "NEW" and decision.new_method:
                     decision.method_id, decision.method_version = decision.new_method.id, decision.new_method.version
-                ev = Evidence("llm_proposed", model, decision.rationale)
+                ev = (Evidence("policy_default", "shared model fallback", decision.rationale)
+                      if column.id in payload.get("policy_default_columns", ())
+                      else Evidence("llm_proposed", model, decision.rationale))
                 assumptions.append(column.name + ": " + decision.rationale)
                 accepted = {(m["id"], m["version"]) for m in payload["generator_catalog"]["generators"]}
                 if decision.method_id and (decision.method_id, decision.method_version) not in accepted:

@@ -30,13 +30,17 @@ Formulas and aggregates are value dependencies; they are not automatically
 invertible equality joins. Model hypotheses do not become ontology facts or
 certified benchmark labels. The inventory remains declarations-only.
 
-Version 4 adds `decisions`, `correspondences`, `representations` and
-`column_reviews` to the shared plan. Every nonstructural column has one reviewed
-disposition: resource, decision, inherited or unresolved. New live responses must
-use version 4. Explicitly supplied version-1/2/3 plans and scripted historical
-offline fixtures remain compatible and report `legacy_not_reviewed`.
+Live shared planning asks for one generation law per writable column, with
+dependencies, categorical vocabulary seeds, generator parameters and semantic relationships. The
+planner compiles this into a version-4 shared plan. It assigns resource versions
+and relationship IDs, derives coverage and group anchors, and selects a unique
+aggregate route when one is available. Explicitly supplied older shared plans
+and scripted historical fixtures retain their existing format.
 
-Vocabulary fields declare `field_intents`. Finite categorical seeds are reused;
+Vocabulary is reserved for categories, including integer codes that represent
+categories. Identifiers, quantities, measures, dates and free text have their
+own generators or dependencies. A vocabulary law can take a generated column as
+a determinant. Finite categorical seeds are reused;
 composition can use model-supplied tokens/templates or an unambiguous token layout
 from examples; identifiers use explicit formatting or an unambiguous numeric seed
 pattern. `compose_tokens` and `formatted_identifier` are generic accepted methods.
@@ -44,9 +48,17 @@ These mechanisms introduce no built-in names, categories or geographic facts.
 Open numeric/temporal laws still need explicit generator parameters. Version-4
 typed fields never silently receive the legacy hash-suffix string fallback.
 
+Within a shared vocabulary, `dependencies` maps each dependent field to the fields
+that determine it. The planner orders the generators and uses the determinant
+values to reproduce each association across tables and batches. The model supplies
+the generator parameters and weights, while the runtime constructs the associations
+without a population-sized lookup. The planner checks distinct-value support per field,
+so a small dependent vocabulary can serve many distinct determinant values.
+
 Unresolved meanings and ambiguous entity alignment produce `pending_review.json`.
 Unsupported global decisions cannot silently fall back to independent sampling.
-Mechanical repair remains bounded; exhausted repairs also produce a review record.
+Automatic repairs are disabled by default, including generator-extension retries.
+Explicitly authorized repairs remain bounded and retain rejection records.
 
 ## Install
 
@@ -103,8 +115,42 @@ retains its registry and planning caches. Requests and responses are saved for
 inspection. Context and output limits must fit both the ontology and model; the
 example settings are a starting point, not a guarantee for every ontology.
 
+Whole-ontology requests use the tracked lossless transport in
+`contracts/providers/complete_evidence.py` and `wire_codec.py` by default. It
+replaces duplicate RDF facts with references, prefixes complete RDF assertions,
+packs repeated input structures/strings and factors inline output schemas. Every
+assertion is preserved; round-trip checks run before sending. The original and
+wire requests plus expansion maps are saved in `prompt_projection/`. Compact
+column requests and requests without ontology evidence retain their usual format.
+Use `--evidence-transport off` to send the original request. The context guard
+still applies in either mode; this option does not truncate evidence or increase
+the model's context limit. Both public planning commands support it, and profiles
+may set `evidence_transport`.
+Custom `--provider` factories keep the logical request interface unless their
+returned provider declares `supports_evidence_transport = True`.
+
+For the retail ontology on Pragya's Qwen server, with an active tunnel:
+
+```sh
+python scripts/run_pipeline.py --ontology ontologies/btp_retail_shared_planner_v3.owl --out contract_runs/retail_fresh --profile configs/pragya_qwen38_shared.example.json --base-url http://127.0.0.1:11436 --rows 10 --assurance off
+```
+
 The process exits with `0` on success and `1` on a pipeline failure; invalid CLI
 arguments exit with `2`. Inspect `pipeline_report.json` first after a failure.
+Automatic model repairs are disabled by default. A failure preserves the response
+and reports the issue before any further inference. Older policy files with a
+positive repair budget do not enable retries through the public commands; only an
+explicit `--repair-budget N` authorizes them. Standalone planner callers can opt in
+with `GenerationPolicy(repair_budget=N)`. Review the failure before authorizing a
+retry. Formula and dependency choices belong to the model; the prompt/output schema
+specifies how to serialize them using sources, expressions, parameters and FK paths.
+Shared planning supplies a per-column coverage checklist and complete aggregate routes.
+Its output schema binds generator choices to the runtime parameter schemas and aggregate
+routes to compatible source/output tables. Explicit overlap settings come from the
+run configuration. The model assigns shared vocabulary fields, and the planner
+chooses feasible distinct counts. When synthetic assumptions are allowed, the
+model chooses missing probabilities, numeric bounds, date windows and vocabulary settings
+and records their provenance; missing empirical distributions alone do not require review.
 Full-run publication preserves earlier successful output if a rerun fails, saving
 the failure summary beside it as `<output>.last_failure.json`.
 
@@ -201,6 +247,13 @@ Reading rows. Pass `--row-counts configs/row_counts.example.json` to both planni
 and population, or just to a full run. Model profiles only contain model/runtime
 settings; row counts, policy and assurance are separate options.
 
+Shared model runs can use typed synthetic defaults when a model omits a column
+rule or proposes one the planner cannot execute. Explicit schema and scenario
+requirements still apply. The original proposal and the effective contracts are
+saved alongside the substitutions and omitted model suggestions in
+`shared_plan_provenance.json`. Set `"allow_model_defaults": false` in the policy
+file to require a complete, executable model proposal.
+
 Assurance is loaded only when selected. `audit` records concerns without adding
 an assurance publication gate; `enforce` blocks unsupported or violated assurance
 obligations and records review requests. It currently targets the shared column
@@ -248,6 +301,7 @@ contract_runs/<run>/
   planning_results.json          # machine-readable per-table results for population
   generation_plan.json           # compiled dataset execution plan, in shared mode
   model_calls/, shared_planning/, runs/, cache/
+  prompt_projection/             # original/wire requests and lossless expansion maps
   assurance/                     # only when enabled
   population/
     tables/*.csv

@@ -254,7 +254,7 @@ def test_live_protocol_cannot_skip_review_by_returning_legacy_version(tmp_path):
     provider = FakeAdapter([to_json(SharedPlan())] * 3)
     provider.allow_legacy_shared_plans = False
     planner = Planner(registry, provider, tmp_path / "planning", planning_mode="shared")
-    with pytest.raises(ValueError, match="require SharedPlan version 4"):
+    with pytest.raises(ValueError, match="Model intent"):
         planner.plan_shared(data)
     assert not registry.data.contracts
     assert json.loads((tmp_path / "planning/pending_review.json").read_text())["automatic_semantic_fallback"] is False

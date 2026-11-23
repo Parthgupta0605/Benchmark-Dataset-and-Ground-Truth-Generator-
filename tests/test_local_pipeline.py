@@ -10,7 +10,7 @@ from contracts import FakeAdapter, Planner, Registry, adapt_schema, install_buil
 from contracts.decisions import GenerationDecision, assemble_proposal, decision_context, decision_schema
 from contracts.demo import demo_bundle, reviewed_response
 from contracts.llm import build_request
-from contracts.models import decode
+from contracts.models import GenerationPolicy, decode
 from contracts.population import populate, table_order
 from contracts.providers.ollama import OllamaAdapter
 from contracts.validator import validate
@@ -88,7 +88,7 @@ def test_ollama_transport_uses_structured_output_and_persists_wire_evidence(regi
 
 def test_compact_bad_decision_uses_bounded_planner_repair(registry, tmp_path):
     provider = StubOllama([decision("sample_normal", {"mean": 1}), decision()])
-    result = Planner(registry, provider, tmp_path).plan(demo_bundle(), "persons")
+    result = Planner(registry, provider, tmp_path, GenerationPolicy(repair_budget=1)).plan(demo_bundle(), "persons")
     assert result.validation.executable and result.repairs == 1
     repair = json.loads(provider.requests[1][1]["messages"][1]["content"])
     assert repair["repair_errors"] and ("previous_error" in repair or "previous_definition" in repair)
@@ -149,7 +149,7 @@ def test_sample_pattern_mismatch_repairs_before_registry_commit(registry, tmp_pa
     wrong = decision()
     wrong["pattern"] = {"regex": "[0-9]{12}"}
     provider = StubOllama([wrong, decision()])
-    result = Planner(registry, provider, tmp_path).plan(demo_bundle(), "persons")
+    result = Planner(registry, provider, tmp_path, GenerationPolicy(repair_budget=1)).plan(demo_bundle(), "persons")
     assert result.validation.executable and result.repairs == 1
     repair = json.loads(provider.requests[1][1]["messages"][1]["content"])
     assert any(i["code"] == "sample_check" for i in repair["repair_errors"])

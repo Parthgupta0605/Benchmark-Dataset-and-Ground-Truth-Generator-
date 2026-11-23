@@ -35,7 +35,7 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
-def settings(profile, repair_budget=1):
+def settings(profile, repair_budget=0):
     p = decode(ModelProfile, read(profile))
     if p.mode != "semantic":
         raise ValueError("This experiment requires the semantic protocol")
@@ -150,12 +150,16 @@ def run_pilot(out, args, provider=None):
     try:
         if provider is None:
             profile = asdict(decode(ModelProfile, read(args.profile)))
+            evidence_transport = profile.pop("evidence_transport")
             provider = OllamaAdapter(**profile, seed=args.seed, trace_dir=out / "model_calls")
             models = provider.api("/api/tags")["models"]
             selected = next((m for m in models if m.get("name") == args.model or m.get("model") == args.model), None)
             if selected is None:
                 raise ValueError("Pinned model not installed")
             atomic_json(out / "model.json", {"server": provider.api("/api/version"), "model": selected, "mode": "semantic", "fresh_inference": True, "settings": profile})
+            if evidence_transport == "lossless":
+                from contracts.providers.complete_evidence import CompleteEvidenceAdapter
+                provider = CompleteEvidenceAdapter(provider, out / "prompt_projection")
         planner = Planner(registry, provider, out, GenerationPolicy(repair_budget=args.repair_budget),
             planning_mode="semantic", acceptance_spec=spec)
         results = []

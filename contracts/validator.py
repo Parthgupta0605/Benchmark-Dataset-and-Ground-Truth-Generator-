@@ -380,7 +380,8 @@ def validate(proposal: Proposal, bundle: InputBundle, registry: Registry,
             if not set(profile.distribution.conditioning) <= known_ids:
                 issue("profile_conditioning", definition.id)
             outputs = [b.column_id for b in proposal.bindings if (b.contract.id, b.contract.version) == key]
-            dependent_ops = [op for op in proposal.dependencies if set(op.outputs) & set(outputs) and op.kind in ("formula", "conditional", "aggregate", "joint", "temporal", "representation")]
+            dependent_ops = [op for op in proposal.dependencies if set(op.outputs) & set(outputs) and op.kind in (
+                "formula", "conditional", "aggregate", "joint", "temporal", "representation", "determinant_sample")]
             actual_inputs = {contract_id(columns[c].identity) for op in dependent_ops for c in op.inputs if c in columns and columns[c].identity}
             if proposal.planning.get("shared_plan") is not None:
                 actual_inputs.update(contract_id(columns[c].identity) for output in outputs for c in shared_dependency_inputs.get(output, []) if columns[c].identity)
@@ -441,7 +442,7 @@ def validate(proposal: Proposal, bundle: InputBundle, registry: Registry,
             if binding.role == "reference" and binding.column_id in columns and not columns[binding.column_id].foreign_table:
                 if not binding.entity_path or binding.column_id not in supplied_outputs:
                     issue("lookup_missing", binding.column_id)
-    from .population_config import validate_membership, validate_reference_membership
+    from .population_config import scalar_reference_path, validate_membership, validate_reference_membership
     for column_id, rule in proposal.memberships.items():
         if column_id not in relevant_ids or not columns[column_id].foreign_table:
             issue("membership", "Membership must name a local FK: " + column_id)
@@ -482,12 +483,11 @@ def validate(proposal: Proposal, bundle: InputBundle, registry: Registry,
             issue("operation_input_path", operation.id + ": path for non-input")
         column_owners = {c.id: t.id for t in bundle.tables for c in t.columns}
         for source, path in operation.input_paths.items():
-            owner = table.id
-            for fk in path:
-                if fk not in columns or column_owners[fk] != owner or not columns[fk].foreign_table:
-                    issue("operation_input_path", operation.id + ": invalid FK path")
-                    break
-                owner = columns[fk].foreign_table
+            try:
+                owner, _ = scalar_reference_path(table.id, path, columns, column_owners)
+            except (ValueError, KeyError):
+                issue("operation_input_path", operation.id + ": invalid scalar FK path")
+                continue
             if owner != column_owners.get(source):
                 issue("operation_input_path", operation.id + ": wrong endpoint")
         for out in operation.outputs:
@@ -564,20 +564,23 @@ def validate(proposal: Proposal, bundle: InputBundle, registry: Registry,
                     issue("lookup_identity", out)
         else:
             spec = method_for(operation.method, operation.parameters)
-            if operation.kind in ("conditional", "temporal", "representation") and (operation.scope not in ("row", "entity") or operation.phase != "entity_generation"):
+            if operation.kind in ("conditional", "temporal", "representation", "determinant_sample") and (operation.scope not in ("row", "entity") or operation.phase != "entity_generation"):
                 issue("operation_scope", operation.id)
-            if operation.kind in ("conditional", "temporal") and not operation.inputs:
+            if operation.kind in ("conditional", "temporal", "determinant_sample") and not operation.inputs:
                 issue("operation_inputs", "Input-dependent operation requires inputs: " + operation.id)
             if spec:
                 if set(operation.output_fields) != set(operation.outputs) or set(operation.output_fields.values()) != set(spec.outputs):
                     issue("operation_output_mapping", operation.id)
                 elif any(spec.outputs[operation.output_fields[c]] != columns[c].dtype for c in operation.outputs):
                     issue("operation_output_types", operation.id)
-                if set(operation.input_fields) != set(operation.inputs) or set(operation.input_fields.values()) != set(spec.inputs):
+                if operation.kind == "determinant_sample":
+                    if operation.input_fields or spec.inputs or not spec.id.startswith("sample_resource_"):
+                        issue("invalid_determinant_sampling", operation.id)
+                elif set(operation.input_fields) != set(operation.inputs) or set(operation.input_fields.values()) != set(spec.inputs):
                     issue("operation_input_mapping", operation.id)
                 elif any(spec.inputs[operation.input_fields[c]] != columns[c].dtype for c in operation.inputs):
                     issue("operation_input_types", operation.id)
-        if operation.kind in ("joint", "conditional", "temporal", "representation"):
+        if operation.kind in ("joint", "conditional", "temporal", "representation", "determinant_sample"):
             if operation.kind == "joint" and operation.scope != "entity":
                 issue("joint_scope", "Canonical joint records require entity scope")
             for output in operation.outputs:

@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from contracts import Planner, Registry, generator_catalog, install_builtins
 from contracts.models import GenerationPolicy
 from contracts.population import populate, table_order
-from contracts.providers.evidence_projection import EvidenceProjectionAdapter
+from contracts.providers.complete_evidence import CompleteEvidenceAdapter
 from contracts.providers.file_queue import FileQueueAdapter
 from contracts.providers.ollama import OllamaAdapter
 from contracts.extension_workflow import ExtensionCoordinator, FileReviewGate
@@ -26,6 +26,8 @@ def main():
     p.add_argument('--provider',choices=['file_queue','ollama'],required=True)
     p.add_argument('--profile',type=Path)
     p.add_argument('--base-url')
+    p.add_argument('--evidence-transport',choices=['lossless','off'])
+    p.add_argument('--repair-budget',type=int,default=0,help='explicitly authorize automatic model repairs; default stops at the first failure')
     p.add_argument('--ssh-node',help='allocated PRAGYA node; Ollama remains on its loopback')
     p.add_argument('--response-timeout',type=float,default=3600)
     p.add_argument('--planning-mode',choices=['semantic','shared'],default='semantic')
@@ -35,7 +37,7 @@ def main():
     out.mkdir(parents=True,exist_ok=False)
     source=out/'source'/args.ontology.name
     source.parent.mkdir(); source.write_bytes(args.ontology.read_bytes())
-    report={'status':'running','provider':args.provider,'seed':42,'chunk_size':3,'repair_budget':1,
+    report={'status':'running','provider':args.provider,'seed':42,'chunk_size':3,'repair_budget':args.repair_budget,
         'started_utc':__import__('datetime').datetime.now(__import__('datetime').timezone.utc).isoformat(),
         'ontology_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),
         'population_model_calls':0,'manual_response_edits':0,'historical_answer_context':False,
@@ -54,6 +56,7 @@ def main():
         counts=json.loads(args.row_counts.read_text())
         atomic_json(out/'row_counts.json',counts)
         registry=Registry(out/'registry.json'); install_builtins(registry)
+        evidence_transport=args.evidence_transport or 'lossless'
         if args.provider=='file_queue':
             raw=FileQueueAdapter(out/'model_calls',timeout=args.response_timeout)
             metadata={'name':raw.model,'exact_backend':'not exposed','fork_turns':'none',
@@ -61,6 +64,8 @@ def main():
                 'sampling_and_tokens':'not exposed; no invented measurements'}
         else:
             profile=json.loads(args.profile.read_text())
+            evidence_transport=args.evidence_transport or profile.pop('evidence_transport','lossless')
+            profile.pop('evidence_transport',None)
             if args.base_url: profile['base_url']=args.base_url
             if args.ssh_node:
                 from contracts.providers.pragya_rpc import PragyaRPCAdapter
@@ -70,9 +75,10 @@ def main():
             metadata={'profile':profile,'server':raw.api('/api/version'),'models':raw.api('/api/tags'),
                 'show':raw.api('/api/show',{'model':profile['model']})}
         atomic_json(out/'model.json',metadata)
-        provider=EvidenceProjectionAdapter(raw,out/'prompt_projection')
-        coordinator=ExtensionCoordinator(provider,FileReviewGate(timeout=args.response_timeout))
-        planner=Planner(registry,provider,out,GenerationPolicy(repair_budget=1),planning_mode=args.planning_mode,extension_coordinator=coordinator,
+        provider=CompleteEvidenceAdapter(raw,out/'prompt_projection') if evidence_transport=='lossless' else raw
+        report['prompt_projection']='complete_evidence_v1' if evidence_transport=='lossless' else 'off'
+        coordinator=ExtensionCoordinator(provider,FileReviewGate(timeout=args.response_timeout),repair_budget=args.repair_budget)
+        planner=Planner(registry,provider,out,GenerationPolicy(repair_budget=args.repair_budget),planning_mode=args.planning_mode,extension_coordinator=coordinator,
             shared_plan=json.loads(args.shared_plan.read_text()) if args.shared_plan else None,population_hints={'row_counts':counts})
         if args.planning_mode=='shared' or args.shared_plan:
             from contracts.shared_runtime import shared_table_order

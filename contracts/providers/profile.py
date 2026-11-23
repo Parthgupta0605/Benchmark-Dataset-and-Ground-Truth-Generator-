@@ -19,6 +19,7 @@ class ModelProfile:
     thinking: bool = False
     timeout: float = 1200
     base_url: str = "http://127.0.0.1:11436"
+    evidence_transport: str = "lossless"
 
 
 def apply_profile(args, argv):
@@ -26,7 +27,7 @@ def apply_profile(args, argv):
     if not getattr(args, "profile", None):
         return args
     profile = decode(ModelProfile, json.loads(Path(args.profile).read_text(encoding="utf-8")))
-    if profile.mode not in ("compact", "full", "semantic", "shared") or profile.num_ctx < 512 or profile.max_tokens < 1:
+    if profile.mode not in ("compact", "full", "semantic", "shared") or profile.num_ctx < 512 or profile.max_tokens < 1 or profile.evidence_transport not in ("lossless", "off"):
         raise ValueError("Invalid model profile")
     supplied = {token.split("=", 1)[0] for token in argv if token.startswith("--")}
     for name, value in asdict(profile).items():

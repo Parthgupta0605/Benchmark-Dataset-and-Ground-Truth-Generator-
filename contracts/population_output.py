@@ -88,7 +88,7 @@ def materialize(stage, store, plans, registry, counts, seed, chunk_size, scenari
     # need not be a column-generation cycle.
     for id in plan["table_order"]:
         for chunk in store.scan(id, chunk_size):
-            for _, canonical, pointers, visible in chunk:
+            for ordinal, canonical, pointers, visible in chunk:
                 for c in tables[id].columns:
                     if c.foreign_table and visible[c.id] is not None:
                         if reference_cardinality(c):
@@ -127,11 +127,8 @@ def materialize(stage, store, plans, registry, counts, seed, chunk_size, scenari
                     inputs = {}
                     for c in op.inputs:
                         if op.input_paths.get(c):
-                            data, parents = canonical, pointers
-                            for fk_id in op.input_paths[c]:
-                                fk = columns[fk_id]
-                                data, parents = store.get(fk.foreign_table, parents[fk_id])
-                            inputs[c] = data[c]
+                            data = store.follow_path(id, ordinal, canonical, pointers, op.input_paths[c], columns, owners)
+                            inputs[c] = data[c] if data is not None else None
                         elif owners[c] == id:
                             inputs[c] = canonical[c]
                         else:

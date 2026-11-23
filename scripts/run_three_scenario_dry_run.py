@@ -128,7 +128,7 @@ def run_pass(out, key, pass_name, args):
                 "presence_penalty": provider.presence_penalty, "thinking": provider.thinking,
                 "num_thread": provider.num_thread,
                 "profile": str(getattr(args, "profile", None)), "seed": args.seed})
-            planner = Planner(registry, provider, folder, GenerationPolicy(repair_budget=getattr(args, "repair_budget", 2)),
+            planner = Planner(registry, provider, folder, GenerationPolicy(repair_budget=getattr(args, "repair_budget", 0)),
                 acceptance_spec=read(out / key / "acceptance_spec.json") if (out / key / "acceptance_spec.json").exists() else None)
             for tid in table_order(bundle):
                 name = next(t.name for t in bundle.tables if t.id == tid)
@@ -185,7 +185,7 @@ def main():
     parser.add_argument("--thinking", action=argparse.BooleanOptionalAction, default=False)
     parser.add_argument("--base-url", default="http://127.0.0.1:11434")
     parser.add_argument("--timeout", type=float, default=300)
-    parser.add_argument("--repair-budget", type=int, choices=range(0, 11), default=2)
+    parser.add_argument("--repair-budget", type=int, choices=range(0, 11), default=0)
     args = apply_profile(parser.parse_args(), sys.argv[1:])
     out = args.out.resolve()
     if args.stage in ("prepare", "all"):

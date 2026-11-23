@@ -131,7 +131,139 @@ class SharedPlan:
     column_reviews: list[ColumnReview] = field(default_factory=list)
 
 
-def shared_plan_schema(*, semantic_only=False, registry=None, version="4"):
+def _decision_format_schema(*, registry=None, bundle=None, relation_paths=None):
+    """Require executable fields for the operation the model chooses."""
+    from copy import deepcopy
+    from .models import Expression, MethodSpec
+    original = json_schema(SemanticDecision)
+    other = deepcopy(original)
+    other["properties"]["kind"]["enum"] = [kind for kind in other["properties"]["kind"]["enum"]
+                                          if kind not in ("formula", "aggregate")]
+    formula = deepcopy(original)
+    formula["properties"]["kind"] = {"enum": ["formula"]}
+    formula["properties"]["sources"]["minItems"] = 1
+    formula["properties"]["expression"] = json_schema(Expression)
+    formula["required"] += ["sources", "expression"]
+    numerical = {"scale": {"type": "integer", "minimum": 0, "maximum": 8},
+                 "rounding": {"enum": ["half_even", "half_up"]}}
+    formula["properties"]["parameters"] = {"type": "object", "properties": numerical, "additionalProperties": False}
+    aggregate = deepcopy(original)
+    aggregate["properties"]["kind"] = {"enum": ["aggregate"]}
+    aggregate["properties"]["sources"].update(minItems=1, maxItems=1)
+    aggregate["properties"]["parameters"] = {"type": "object", "properties": {
+        "function": {"enum": ["sum", "count", "min", "max", "mean"]}, **numerical},
+        "required": ["function"], "additionalProperties": False}
+    aggregate["required"] += ["sources", "parameters"]
+    path, direct = deepcopy(aggregate), deepcopy(aggregate)
+    path["properties"]["group_path"].update(minItems=1,
+        description="Ordered FK column handles from the source row to the output row.")
+    path["properties"]["group_ref"] = {"type": "null"}
+    path["required"].append("group_path")
+    direct["properties"]["group_ref"] = {"type": "string", "minLength": 1,
+        "description": "Supplied FK column handle for a direct grouping relationship."}
+    direct["properties"]["group_path"]["maxItems"] = 0
+    direct["required"].append("group_ref")
+    alternatives = [other, formula, path, direct]
+    if bundle is not None and registry is not None:
+        from .vocabulary_preparation import suggestion_catalog
+        from .semantic import semantic_constraint_schema
+        attrs = {t.name + "." + c.name: (t, c) for t in bundle.tables for c in t.columns}
+        targets = [h for h, (_, c) in attrs.items() if not c.primary_key and not c.foreign_table]
+        writable = [h for h in targets if not attrs[h][1].entity_path]
+        numeric = [h for h in writable if attrs[h][1].dtype in ("integer", "decimal")]
+        metadata = {"target", "kind", "rationale", "constraints", "pattern", "evidence_ids",
+            "provenance_class", "confidence", "null_rate", "unique", "canonical_unit", "rendering",
+            "uncertainty", "alternatives", "missing_evidence"}
+        from dataclasses import asdict
+        defaults = asdict(SemanticDecision("", "independent", ""))
+
+        def fields(branch, extra):
+            # Describe only fields interpreted for this operation; unrelated
+            # method/aggregate fields need not inflate every grammar branch.
+            branch["properties"] = {k: v if k in metadata | extra else {"const": defaults[k]}
+                                    for k, v in branch["properties"].items()}
+            return branch
+
+        other["properties"]["kind"]["enum"] = [k for k in other["properties"]["kind"]["enum"]
+                                                   if k not in ("independent", "method", "representation")]
+        for branch in alternatives:
+            branch["properties"]["target"] = {"enum": targets}
+            branch["properties"]["constraints"] = semantic_constraint_schema()
+        formula["properties"]["target"] = {"enum": numeric}
+        fields(formula, {"sources", "expression", "parameters"})
+        alternatives = [other] + ([formula] if numeric else [])
+        # Expose the same accepted method signatures the compiler executes. The
+        # model still chooses the method and its values; no label-based defaults.
+        for method in suggestion_catalog(registry)["generators"]:
+            if len(method["outputs"]) != 1 or method["id"] == "entity_identifier":
+                continue
+            dtype = next(iter(method["outputs"].values()))
+            compatible = [h for h in writable if attrs[h][1].dtype == dtype]
+            if not compatible:
+                continue
+            branch = deepcopy(original)
+            p = branch["properties"]
+            p["kind"] = {"enum": ["method" if method["inputs"] else "independent"]}
+            p["target"] = {"enum": compatible}
+            p["method_id"] = {"enum": [method["id"]]}
+            p["method_version"] = {"enum": [method["version"]]}
+            p["parameters"] = deepcopy(method["parameter_schema"])
+            p["constraints"] = semantic_constraint_schema()
+            p["sources"].update(minItems=len(method["inputs"]), maxItems=len(method["inputs"]))
+            p["new_method"] = {"type": "null"}
+            branch["required"] += ["method_id", "parameters"]
+            if method["version"] != "1":
+                branch["required"].append("method_version")
+            if method["inputs"]:
+                branch["required"].append("sources")
+            if not method.get("profile_hints"):
+                branch["required"] += ["family", "parameter_bindings"]
+            alternatives.append(fields(branch, {"method_id", "method_version", "parameters", "sources",
+                                                "family", "parameter_bindings", "capacity"}))
+        for kind in (("independent", "method") if writable else ()):
+            branch = deepcopy(original)
+            branch["properties"].update(kind={"enum": [kind]}, target={"enum": writable},
+                method_id={"enum": ["NEW"]}, family={"type": "string", "minLength": 1},
+                new_method=json_schema(MethodSpec))
+            branch["required"] += ["method_id", "new_method", "parameters", "family"]
+            if kind == "method":
+                branch["properties"]["sources"]["minItems"] = 1
+                branch["required"].append("sources")
+            alternatives.append(fields(branch, {"method_id", "method_version", "new_method", "parameters",
+                "sources", "family", "parameter_bindings", "capacity"}))
+        # Tie the entire route to its input/output tables. A valid suffix of a
+        # route must not be accepted for an input from a different table.
+        for route in (relation_paths or {}).values():
+            if route.get("reverse_fk_handles"):
+                continue
+            output = [h for h in numeric if attrs[h][0].name == route["to_table"]]
+            if not output:
+                continue
+            for numeric_source in (True, False):
+                inputs = [h for h, (t, c) in attrs.items() if t.name == route["from_table"]
+                          and (c.dtype in ("integer", "decimal")) == numeric_source]
+                if not inputs:
+                    continue
+                branch = deepcopy(path)
+                p = branch["properties"]
+                p["target"] = {"enum": output}
+                p["group_path"] = {"enum": [route["fk_handles"]]}
+                p["sources"]["items"]["properties"]["attribute_ref"] = {"enum": inputs}
+                p["sources"]["items"]["properties"]["relation_ref"] = {"type": "null"}
+                if not numeric_source:
+                    p["parameters"]["properties"]["function"] = {"enum": ["count"]}
+                fields(branch, {"sources", "parameters", "group_path", "group_ref", "aggregate_filter"})
+                alternatives.append(branch)
+                if len(route["fk_handles"]) == 1:
+                    single = deepcopy(branch)
+                    single["properties"]["group_path"] = {"type": "array", "maxItems": 0}
+                    single["properties"]["group_ref"] = {"enum": route["fk_handles"]}
+                    single["required"] = [n for n in single["required"] if n != "group_path"] + ["group_ref"]
+                    alternatives.append(single)
+    return {"anyOf": alternatives}
+
+
+def shared_plan_schema(*, semantic_only=False, registry=None, version="4", bundle=None, relation_paths=None):
     """Semantic model interface or compatibility schema for executable plans."""
     from copy import deepcopy
     schema = json_schema(SharedPlan)
@@ -168,6 +300,9 @@ def shared_plan_schema(*, semantic_only=False, registry=None, version="4"):
                 else:
                     schema["properties"][name]["maxItems"] = 0
             semantic["required"].remove("field_intents")
+        else:
+            schema["properties"]["decisions"]["items"] = _decision_format_schema(
+                registry=registry, bundle=bundle, relation_paths=relation_paths)
         for name in ("source_key_path", "target_key_path", "alignment_target"):
             schema["properties"]["relationships"]["items"]["properties"].pop(name)
         assignments = schema["properties"]["assignments"]["items"]

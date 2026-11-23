@@ -30,7 +30,7 @@ def test_two_table_pilot_and_gate_with_offline_fixture(tmp_path):
         return to_json(SemanticPlan(decisions))
     provider = FakeAdapter(response)
     config = settings(ROOT / "configs/pragya_qwen38_semantic.json")
-    assert config.repair_budget == 1
+    assert config.repair_budget == 0
     report = run_pilot(tmp_path / "pilot", config, provider)
     assert report["status"] == "complete" and report["total_rows"] == 11
     assert report["independent_checks"]["status"] == "passed"

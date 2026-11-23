@@ -17,6 +17,8 @@ DEFAULT_MODEL = "qwen3:4b-instruct-2507-q4_K_M"
 
 
 class OllamaAdapter:
+    supports_evidence_transport = True
+
     def __init__(self, model=DEFAULT_MODEL, base_url="http://127.0.0.1:11434", *,
                  num_ctx=4096, max_tokens=1536, timeout=300, seed=42, mode="compact", trace_dir=None,
                  temperature=0, top_p=None, presence_penalty=None, thinking=False, num_thread=None):

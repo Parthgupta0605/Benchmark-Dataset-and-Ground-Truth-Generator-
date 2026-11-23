@@ -178,8 +178,10 @@ def test_explicit_model_uncertainty_is_not_silently_repaired_away(tmp_path, mode
             planner.plan_bundle(bundle)
         assert len(provider.requests) == 1
     else:
-        assert all(r.validation.executable for r in planner.plan_bundle(bundle))
-        assert session.certificate["construction_status"] == "needs_review"
+        with pytest.raises(ValueError, match="unresolved|Human clarification"):
+            planner.plan_bundle(bundle)
+        assert len(provider.requests) == 1
+        assert session.certificate is None  # Planning stopped before a certificate could be issued.
     assert original.provider is provider
     requests = [json.loads(p.read_text()) for p in (tmp_path / "assurance/review_requests").glob("*.json")]
     assert any(r["category"] == "semantic_clarification" and r["planning_context"]["model_proposal"]["unresolved"] for r in requests)

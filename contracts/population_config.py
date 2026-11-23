@@ -15,8 +15,32 @@ class PopulationScenario:
 
 
 def reference_cardinality(column):
+    if isinstance(column, dict):
+        return next((fact["value"] for fact in column.get("facts", [])
+                     if fact["predicate"] == "reference_cardinality"), None)
     policies = [f.value for f in column.facts if f.predicate == "reference_cardinality"]
     return policies[0] if policies else None
+
+
+def has_scalar_inverse(column):
+    return (reference_cardinality(column) or {}).get("max_children_per_parent") == 1
+
+
+def scalar_reference_path(owner, path, columns, owners):
+    """Return the endpoint and reverse FK IDs of a scalar route."""
+    reversed_fks = []
+    for fk in path:
+        column = columns[fk]
+        child = owners[fk]
+        parent = column.foreign_table
+        if parent and owner == child:
+            owner = parent
+        elif parent and owner == parent and has_scalar_inverse(column):
+            owner = child
+            reversed_fks.append(fk)
+        else:
+            raise ValueError("Invalid scalar FK path at " + fk)
+    return owner, reversed_fks
 
 
 def validate_reference_membership(column, rule):

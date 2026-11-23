@@ -10,7 +10,7 @@ import hashlib
 from .models import ContractRef, GenerationPolicy, decode, to_json
 from .shared_models import SharedPlan, VocabularyGenerator, VocabularyStep, GeneratorSuggestion
 
-PREPARATION_VERSION = "3"
+PREPARATION_VERSION = "5"
 
 
 def _align_keys(bundle, plan):
@@ -73,7 +73,7 @@ def suggestion_catalog(registry):
     catalog = generator_catalog(registry)
     catalog.pop("shared_resources", None)
     catalog["generators"] = [entry for entry in catalog["generators"]
-        if not entry["id"].startswith("sample_resource_") and not entry.get("resources")
+        if not entry["id"].startswith(("sample_resource_", "copy_")) and not entry.get("resources")
         and entry["reproducibility"] == "entity_key_seed_method_version"]
     catalog["interface"] = "Suggest method_id, method_version and parameters per resource field; planner binds outputs and dependency inputs."
     return catalog
@@ -87,20 +87,29 @@ def _rows(table, hints):
     return value
 
 
-def _demand(bundle, plan, resource, hints):
-    from .generation_groups import generation_groups
+def _demand(plan, resource, row_counts, groups, attrs):
     from .shared_planning import overlap_count
-    tables = {t.id: t for t in bundle.tables}
     required, expected_rows, overlap = 1, 1, False
-    for group in generation_groups(bundle, plan):
-        if (group["resource_id"], group["resource_version"]) != (resource.id, resource.version):
-            continue
+    unique_fields = {}
+    for group in groups:
         for member in group["members"]:
-            count = _rows(tables[member["table_id"]], hints)
+            count = row_counts[member["table_id"]]
             expected_rows = max(expected_rows, count)
             if member["unique"]:
                 required = max(required, count)
+                field = member["field"]
+                unique_fields[field] = max(unique_fields.get(field, 1), count)
     assignments = {a.target: a for a in plan.assignments}
+    for decision in plan.decisions:
+        if decision.kind != "determinant_sample":
+            continue
+        if (decision.parameters.get("resource_id"), decision.parameters.get("resource_version")) == (resource.id, resource.version):
+            count = row_counts[attrs[decision.target][0].id]
+            expected_rows = max(expected_rows, count)
+            if decision.unique:
+                required = max(required, count)
+                field = decision.parameters["field"]
+                unique_fields[field] = max(unique_fields.get(field, 1), count)
     for rel in plan.relationships:
         if rel.kind != "value_overlap":
             continue
@@ -109,7 +118,7 @@ def _demand(bundle, plan, resource, hints):
             intersection = overlap_count(rel.source_distinct, rel.target_distinct, rel.metric, rel.target_overlap, rel.tolerance)
             required = max(required, rel.source_distinct + rel.target_distinct - intersection)
             overlap = True
-    return required, max(required, min(resource.estimated_size, expected_rows)), overlap
+    return required, max(required, min(resource.estimated_size, expected_rows)), overlap, unique_fields
 
 
 def _steps(resource, registry):
@@ -205,9 +214,23 @@ def _steps(resource, registry):
     return steps
 
 
+def _categorical_overlap_bank(resource, step, registry, max_records):
+    """Use the exact finite support declared by the accepted categorical sampler."""
+    from .method_builder import sample_records
+
+    sample_records(registry, step.method, step.parameters, [1], {"seed": 0, "contract_id": resource.id})
+    values = step.parameters["values"]
+    weights = step.parameters["weights"]
+    if sum(weight > 0 for weight in weights) > max_records:
+        raise ValueError("Vocabulary " + resource.id + ": categorical overlap exceeds the finite resource budget")
+    field = next(iter(resource.fields))
+    records = [{field: value} for value, weight in zip(values, weights) if weight > 0]
+    return records, [weight for weight in weights if weight > 0]
+
+
 def prepare_vocabularies(bundle, proposal, registry, *, population_hints=None, policy=None):
     """Return a compiled copy and a trace of planner decisions; preserve intent."""
-    from .vocabularies import capacity, validate_vocabulary
+    from .vocabularies import capacity, distinct_field_count, validate_vocabulary
     plan = decode(SharedPlan, asdict(proposal) if isinstance(proposal, SharedPlan) else proposal)
     from .dataset_intent import reconcile
     reconcile(bundle, plan)
@@ -240,6 +263,13 @@ def prepare_vocabularies(bundle, proposal, registry, *, population_hints=None, p
         if dtype != attrs[assignment.target][1].dtype:
             raise ValueError("Vocabulary assignment field type does not match target: " + assignment.target)
     decisions = []
+    groups_by_resource = {}
+    row_counts = {}
+    if any(resource.kind == "semantic" for resource in plan.resources):
+        from .generation_groups import generation_groups
+        for group in generation_groups(bundle, plan):
+            groups_by_resource.setdefault((group["resource_id"], group["resource_version"]), []).append(group)
+        row_counts = {table.id: _rows(table, hints) for table in bundle.tables}
     for resource in plan.resources:
         if resource.kind != "semantic":
             continue  # Previously executable contracts remain supported.
@@ -257,37 +287,47 @@ def prepare_vocabularies(bundle, proposal, registry, *, population_hints=None, p
         if any(not values for values in resource.dependencies.values()):
             # An empty determinant list explicitly declares no dependency.
             resource.dependencies = {field: values for field, values in resource.dependencies.items() if values}
-        required, desired, overlap = _demand(bundle, plan, resource, hints)
+        groups = groups_by_resource.get((resource.id, resource.version), [])
+        required, desired, overlap, unique_fields = _demand(plan, resource, row_counts, groups, attrs)
         seed_resource = deepcopy(resource)
         seed_resource.kind, seed_resource.records = "records", deepcopy(resource.examples)
         if resource.examples:
             validate_vocabulary(seed_resource, registry)
-        distinct_ok = bool(resource.examples)
-        from .generation_groups import generation_groups
-        for group in generation_groups(bundle, plan):
-            if (group["resource_id"], group["resource_version"]) == (resource.id, resource.version):
-                for member in group["members"]:
-                    needed = _rows(next(t for t in bundle.tables if t.id == member["table_id"]), hints) if member["unique"] else 1
-                    distinct_ok &= len({to_json(row[member["field"]]) for row in resource.examples}) >= needed
+        distinct_ok = all(distinct_field_count(resource, resource.examples, field) >= count
+                          for field, count in unique_fields.items())
         enough = distinct_ok and len(resource.examples) >= required
         reuse = enough and (resource.domain == "closed" or resource.examples_complete or len(resource.examples) >= desired)
         if resource.examples_complete and not enough:
-            raise ValueError("Vocabulary " + resource.id + ": complete supplied domain cannot meet required distinct support " + str(required))
+            raise ValueError(f"Vocabulary {resource.id}: complete supplied domain cannot meet required distinct support "
+                             f"{required} ({len(resource.examples)} joint example records supplied)")
         decision = {"resource_id": resource.id, "resource_version": resource.version,
             "domain": resource.domain, "estimated_domain_size": resource.estimated_size,
             "examples_complete": resource.examples_complete, "supplied_examples": len(resource.examples),
             "required_distinct_support": required, "desired_slots": desired,
             "preparation_version": PREPARATION_VERSION}
         decision["coalesced_from"] = [list(old) for old, target in sorted(aliases.items()) if target == (resource.id, resource.version)]
+        steps = []
+        if not reuse:
+            if resource.domain == "closed" and not resource.generators:
+                raise ValueError("Vocabulary " + resource.id + ": supplied closed-domain values are insufficient; provide more valid values or a domain-preserving generator")
+            steps = _steps(resource, registry)
         if reuse:
             resource.kind, resource.records = "records", deepcopy(resource.examples)
             decision["strategy"] = "reuse_supplied_values"
             decision["domain_coverage"] = "complete" if resource.examples_complete else "supplied_subset"
+        elif overlap and len(resource.fields) == 1 and steps[0].method == ContractRef("sample_categorical", "1"):
+            resource.kind = "records"
+            resource.records, weights = _categorical_overlap_bank(
+                resource, steps[0], registry, min(policy.max_resource_items, 10000))
+            if len(resource.records) < required:
+                raise ValueError("Vocabulary " + resource.id + ": declared generator cannot meet required distinct support")
+            for assignment in plan.assignments:
+                if (assignment.resource_id, assignment.resource_version) == (resource.id, resource.version) and not assignment.weights:
+                    assignment.weights = list(weights)
+            decision["strategy"] = "enumerate_categorical_overlap_support"
+            decision["compiled_steps"] = [asdict(steps[0])]
         else:
-            if resource.domain == "closed" and not resource.generators:
-                raise ValueError("Vocabulary " + resource.id + ": supplied closed-domain values are insufficient; provide more valid values or a domain-preserving generator")
             resource.kind = "generator"
-            steps = _steps(resource, registry)
             for step in steps:
                 limit = None
                 if step.method.id == "compose_tokens":
@@ -297,7 +337,8 @@ def prepare_vocabularies(bundle, proposal, registry, *, population_hints=None, p
                     limit = len(step.parameters["alphabet"]) ** step.parameters["width"] - step.parameters["start"]
                 elif step.method.id == "sample_categorical":
                     limit = len({value for value, weight in zip(step.parameters["values"], step.parameters["weights"]) if weight > 0})
-                if limit is not None and (len(resource.fields) == 1 or step.method.id == "formatted_identifier"):
+                if limit is not None and (len(resource.fields) == 1 or
+                                         step.method.id == "formatted_identifier" and not step.key_fields):
                     if required > limit:
                         raise ValueError("Vocabulary " + resource.id + ": declared generator cannot meet required distinct support")
                     desired = min(desired, limit)
@@ -311,6 +352,14 @@ def prepare_vocabularies(bundle, proposal, registry, *, population_hints=None, p
                 raise ValueError("Vocabulary " + resource.id + ": requested finite preparation exceeds the bounded resource budget")
             decision["strategy"] = "generate_bounded_bank" if bounded else "generate_virtual_vocabulary"
             decision["compiled_steps"] = [asdict(step) for step in resource.generator.steps]
+            from .vocabulary_generators import field_capacities
+            bounds = field_capacities(resource, registry)
+            for field, count in unique_fields.items():
+                if count > bounds[field]:
+                    raise ValueError(f"Vocabulary {resource.id}: unique field {field} requires {count} distinct values. "
+                                     f"Generator/dependency support is at most {bounds[field]}")
+            decision["field_support_upper_bounds"] = bounds
+            decision["dependency_sampling"] = "seeded_by_determinant_values; batch-local reuse"
         validate_vocabulary(resource, registry)
         decision["prepared_slots"] = capacity(resource)
         decisions.append(decision)

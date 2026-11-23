@@ -4,7 +4,7 @@ Recipes are dataset-independent virtual record banks. Dependency-keyed steps
 preserve declared functional dependencies without storing a population lookup.
 """
 import hashlib
-from decimal import Decimal
+from decimal import Decimal, localcontext
 
 import networkx as nx
 
@@ -81,7 +81,17 @@ def check_dependencies(resource, records):
 
 
 def _normalized(value, dtype):
-    return format(Decimal(str(value)).normalize(), "f") if dtype == "decimal" else value
+    if dtype == "decimal":
+        number = Decimal(str(value))
+        if number.is_zero():
+            return "0"
+        with localcontext() as context:
+            context.prec = max(1, len(number.as_tuple().digits))
+            return format(number.normalize(), "f")
+    if dtype == "datetime":
+        from .temporal import parse_timestamp, format_timestamp
+        return format_timestamp(parse_timestamp(value))
+    return value
 
 
 def generate_records(resource, indices, registry):
@@ -90,19 +100,37 @@ def generate_records(resource, indices, registry):
     unique = list(dict.fromkeys(indices))
     rows = {index: {} for index in unique}
     for step in order:
-        inputs, keys = [], []
+        inputs, keys, coordinates = [], [], []
         for index in unique:
             row = rows[index]
             inputs.append({role: _normalized(row[field], resource.fields[field]) for role, field in step.inputs.items()})
             if step.key_fields:
-                coordinate = [[field, _normalized(row[field], resource.fields[field])] for field in step.key_fields]
-                keys.append(int(hashlib.sha256(to_json(coordinate).encode()).hexdigest(), 16))
+                coordinate = to_json([[field, _normalized(row[field], resource.fields[field])]
+                                      for field in sorted(step.key_fields)])
+                coordinates.append(coordinate)
+                keys.append(int(hashlib.sha256(coordinate.encode()).hexdigest(), 16))
             else:
                 keys.append(index + 1)
         context = {"seed": resource.generator.seed,
                    "contract_id": "vocabulary:" + resource.id + "@" + resource.version + ":" + step.id,
                    "inputs": inputs}
-        generated = sample_records(registry, step.method, step.parameters, keys, context)
+        if step.key_fields:
+            context["entity_key_mode"] = "determinant_tuple"
+        if step.key_fields and set(step.inputs.values()) <= set(step.key_fields):
+            # This lookup lasts only for this batch. Repeated determinants share
+            # one draw; later batches reconstruct the draw from the same key.
+            slots, positions, distinct_keys, distinct_inputs = {}, [], [], []
+            for coordinate, key, values in zip(coordinates, keys, inputs):
+                if coordinate not in slots:
+                    slots[coordinate] = len(distinct_keys)
+                    distinct_keys.append(key)
+                    distinct_inputs.append(values)
+                positions.append(slots[coordinate])
+            context["inputs"] = distinct_inputs
+            sampled = sample_records(registry, step.method, step.parameters, distinct_keys, context)
+            generated = [sampled[position] for position in positions]
+        else:
+            generated = sample_records(registry, step.method, step.parameters, keys, context)
         for index, record in zip(unique, generated):
             for field, output in step.outputs.items():
                 value = record[output]
@@ -110,3 +138,28 @@ def generate_records(resource, indices, registry):
                     raise ValueError("Vocabulary " + resource.id + ": generated null/invalid typed field " + field)
                 rows[index][field] = value
     return [dict(rows[index]) for index in indices]
+
+
+def field_capacities(resource, registry):
+    """Algebraic support upper bounds, without enumerating a virtual vocabulary.
+
+    A small dependent domain limits that field, not the determinant domain or
+    record bank. Joint methods retain their declared method/record upper bound.
+    """
+    from .decisions import GenerationDecision, profile_for
+    from math import prod
+    bounds = {}
+    for step in validate_generator(resource, registry):
+        spec = registry.method(step.method).spec
+        for field in step.outputs:
+            decision = GenerationDecision(step.method.id, step.parameters, "Compiled generator support",
+                {}, 0, False, family="algorithmic", capacity=spec.capacity)
+            capacity = profile_for(decision, resource.fields[field], resource.evidence).cardinality.value["capacity"]
+            if step.method.id == "sample_categorical":
+                capacity = len({to_json(value) for value, weight in zip(step.parameters["values"],
+                    step.parameters["weights"]) if weight > 0})
+            bound = min(resource.generator.capacity, capacity) if capacity is not None else resource.generator.capacity
+            if step.key_fields:
+                bound = min(bound, prod(bounds[f] for f in step.key_fields))
+            bounds[field] = bound
+    return bounds

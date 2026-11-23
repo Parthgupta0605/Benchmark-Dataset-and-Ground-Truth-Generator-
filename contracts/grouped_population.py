@@ -4,14 +4,13 @@ Rows are output staging, not a canonical lookup cache. Equivalent columns are
 outputs of one generator and never read another occurrence's generated value.
 """
 from dataclasses import asdict
-import hashlib
 from itertools import zip_longest
 import json
 import math
 import networkx as nx
 
 from .expressions import evaluate
-from .method_builder import sample_binding, sample_records, validate_values
+from .method_builder import sample_binding, sample_operation, validate_values
 from .models import MembershipRule, to_json
 from .population_config import reference_cardinality, check_reference_counts
 from .registry import atomic_json
@@ -139,6 +138,8 @@ def execute(bundle, plans, registry, stage, store, counts, explicit_counts, seed
     from .shared_runtime import SharedRuntime
     relationships = _prepare_memberships(plans, registry, store, counts, explicit_counts,
         seed, size, plan, drivers, rules, tables)
+    if plan.get("reverse_reference_columns"):
+        store.index_reverse_references(plan["reverse_reference_columns"], owners)
     shared = SharedRuntime(bundle, plans.values(), registry, counts, seed, store)
     groups = {g["id"]: g for g in plan["generation_groups"]}
     aggregates, completed = [], []
@@ -151,17 +152,10 @@ def execute(bundle, plans, registry, stage, store, counts, explicit_counts, seed
             for key, value in zip(keys, values):
                 store.unique(column, value, key)
 
-    def read(table, data, parents, column, path=None):
+    def read(table, ordinal, data, parents, column, path=None):
         if path:
-            owner, row, pointers = table, data, parents
-            for fk in path:
-                if owners[fk] != owner or not columns[fk].foreign_table:
-                    raise ValueError("Invalid column operation path")
-                owner = columns[fk].foreign_table
-                row, pointers = store.get(owner, pointers[fk])
-            if owner != owners[column]:
-                raise ValueError("Operation path does not reach its declared input")
-            return row[column]
+            row = store.follow_path(table, ordinal, data, parents, path, columns, owners)
+            return row[column] if row is not None else None
         if owners[column] == table:
             return data[column]
         paths = [c for c in tables[table].columns if c.foreign_table == owners[column]]
@@ -237,8 +231,8 @@ def execute(bundle, plans, registry, stage, store, counts, explicit_counts, seed
                         row[1][column] = value
             elif op and op.kind == "formula":
                 column, values = op.outputs[0], []
-                for _, data, parents, _ in batch:
-                    inputs = {c: read(table, data, parents, c, op.input_paths.get(c)) for c in op.inputs}
+                for ordinal, data, parents, _ in batch:
+                    inputs = {c: read(table, ordinal, data, parents, c, op.input_paths.get(c)) for c in op.inputs}
                     value = None if any(v is None for v in inputs.values()) else evaluate(op.expression, inputs,
                         scale=op.parameters["scale"].value if "scale" in op.parameters else None, rounding=op.rounding or "half_even")
                     if value is not None:
@@ -253,17 +247,11 @@ def execute(bundle, plans, registry, stage, store, counts, explicit_counts, seed
                 for row, value in zip(batch, values):
                     row[1][column] = value
             elif op:
-                records = sample_records(registry, op.method, {k: p.value for k, p in op.parameters.items()}, keys,
-                    {"seed": seed, "contract_id": op.id, "inputs": [
-                        {role: read(table, data, parents, c, op.input_paths.get(c)) for c, role in op.input_fields.items()}
-                        for _, data, parents, _ in batch]})
+                readers = [lambda column, path, n=n, data=data, parents=parents: read(table, n, data, parents, column, path)
+                           for n, data, parents, _ in batch]
+                records = sample_operation(registry, op, keys, readers, columns, seed, definitions)
                 for column, field in op.output_fields.items():
                     values = [r[field] for r in records]
-                    definition = definitions[column]
-                    for i, key in enumerate(keys):
-                        token = to_json([seed, definition.joint_group or definition.id, "null", key])
-                        if int(hashlib.sha256(token.encode()).hexdigest(), 16) / 2**256 < definition.generation.nulls.value["rate"]:
-                            values[i] = None
                     check(column, keys, values)
                     for row, value in zip(batch, values):
                         row[1][column] = value
@@ -291,7 +279,8 @@ def execute(bundle, plans, registry, stage, store, counts, explicit_counts, seed
     manifest = json.loads((stage / "manifest.json").read_text(encoding="utf-8"))
     manifest["population_version"] = "column-group-dag-3"
     manifest["execution"].update(execution)
-    manifest["shared_plan"] = asdict(shared.plan)
+    if shared.plan is not None:
+        manifest["shared_plan"] = asdict(shared.plan)
     manifest["generation_groups"] = plan["generation_groups"]
     manifest["shared_resources"] = [asdict(r) for r in registry.data.vocabularies
         if any((g["resource_id"], g["resource_version"]) == (r.id, r.version) for g in groups.values())]

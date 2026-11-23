@@ -39,6 +39,35 @@ class RowStore:
         self.additional_parent_reads += 1
         return self._cached(table, ordinal)
 
+    def index_reverse_references(self, foreign_keys, owners):
+        """Index row pointers once per used inverse FK, independently of its consumers."""
+        self.db.execute("CREATE TABLE reverse_references (fk TEXT, parent INTEGER, child INTEGER, "
+                        "PRIMARY KEY(fk, parent)) WITHOUT ROWID")
+        for fk in foreign_keys:
+            pointer = "$." + json.dumps(fk)
+            try:
+                self.db.execute("INSERT INTO reverse_references "
+                                "SELECT ?, json_extract(parents, ?), ordinal FROM rows "
+                                "WHERE tab=? AND json_extract(parents, ?) IS NOT NULL",
+                                (fk, pointer, owners[fk], pointer))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError("Scalar inverse reference has multiple matches: " + fk) from exc
+
+    def follow_path(self, table, ordinal, data, parents, path, columns, owners):
+        """Read a validated scalar FK route using the stored row pointers."""
+        for fk in path:
+            if owners[fk] == table:
+                table, ordinal = columns[fk].foreign_table, parents.get(fk)
+            else:
+                table = owners[fk]
+                child = self.db.execute("SELECT child FROM reverse_references WHERE fk=? AND parent=?",
+                                        (fk, ordinal)).fetchone()
+                ordinal = child[0] if child else None
+            if ordinal is None:
+                return None
+            data, parents = self.get(table, ordinal)
+        return data
+
     def update(self, table, ordinal, canonical):
         self.db.execute("UPDATE rows SET canonical=? WHERE tab=? AND ordinal=?", (to_json(canonical), table, ordinal))
         self._cached.cache_clear()

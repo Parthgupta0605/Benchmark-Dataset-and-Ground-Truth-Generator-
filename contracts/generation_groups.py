@@ -121,7 +121,8 @@ def compile_group_plan(bundle, proposals, bindings, shared):
     columns = {c.id: c for t in bundle.tables for c in t.columns}
     owners = {c.id: t.id for t in bundle.tables for c in t.columns}
     sources = reference_sources(bundle, bindings)
-    groups = generation_groups(bundle, shared)
+    groups = generation_groups(bundle, shared) if shared is not None else []
+    relationships = shared.relationships if shared is not None else []
     units, writers = {}, {}
 
     def add(unit):
@@ -167,7 +168,7 @@ def compile_group_plan(bundle, proposals, bindings, shared):
         add({"id": "column:" + c, "kind": "inherited" if c in sources else "independent",
             "table_id": owners[c], "inputs": sorted(inputs), "outputs": [c], "phase": "base"})
     attrs = handles(bundle)
-    for rel in shared.relationships:
+    for rel in relationships:
         if rel.kind != "value_overlap":
             continue
         identifier = "support:" + rel.id
@@ -177,7 +178,7 @@ def compile_group_plan(bundle, proposals, bindings, shared):
     graph.add_nodes_from(units)
     for unit in units.values():
         graph.add_edges_from((writers[c], unit["id"]) for c in unit["inputs"])
-    for rel in shared.relationships:
+    for rel in relationships:
         if rel.kind == "value_overlap":
             graph.add_edges_from(("support:" + rel.id, writers[attrs[h][1].id]) for h in (rel.source, rel.target))
     if not nx.is_directed_acyclic_graph(graph):

@@ -26,14 +26,21 @@ def reference_sources(bundle, bindings):
 
 def build_plan(bundle, proposals, bindings):
     proposals = list(proposals)
+    from .population_config import scalar_reference_path
     from .shared_planning import plan_from_proposals
     shared = plan_from_proposals(proposals)
-    if shared is not None:
-        from .generation_groups import compile_group_plan
-        return compile_group_plan(bundle, proposals, bindings, shared)
     tables = {t.id: t for t in bundle.tables}
     columns = {c.id: c for t in bundle.tables for c in t.columns}
     owner = {c.id: t.id for t in bundle.tables for c in t.columns}
+    reverse_fks = {fk for proposal in proposals for op in proposal.dependencies
+                   for path in op.input_paths.values()
+                   for fk in scalar_reference_path(proposal.table_id, path, columns, owner)[1]}
+    if shared is not None or reverse_fks:
+        from .generation_groups import compile_group_plan
+        plan = compile_group_plan(bundle, proposals, bindings, shared)
+        if reverse_fks:
+            plan["reverse_reference_columns"] = sorted(reverse_fks)
+        return plan
     sources = reference_sources(bundle, bindings)
     graph = nx.DiGraph()
     graph.add_nodes_from(columns)

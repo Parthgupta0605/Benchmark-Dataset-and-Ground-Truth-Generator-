@@ -32,9 +32,10 @@ def validate_vocabulary(resource, registry=None):
             if output not in resource.fields or not inputs or not set(inputs) <= set(resource.fields):
                 raise ValueError("Invalid vocabulary functional dependency")
             mapping = {}
+            from .vocabulary_generators import _normalized
             for record in resource.records:
-                key = to_json([record[f] for f in inputs])
-                value = to_json(record[output])
+                key = to_json([_normalized(record[f], resource.fields[f]) for f in sorted(inputs)])
+                value = to_json(_normalized(record[output], resource.fields[output]))
                 if key in mapping and mapping[key] != value:
                     raise ValueError("Vocabulary violates declared dependency: " + output)
                 mapping[key] = value
@@ -75,6 +76,12 @@ def capacity(resource):
     if resource.kind == "generator":
         return resource.generator.capacity
     return len(resource.records) if resource.kind == "records" else math.prod(len(v) for v in resource.components.values()) * resource.suffix_capacity
+
+
+def distinct_field_count(resource, records, field, weights=()):
+    from .vocabulary_generators import _normalized
+    return len({to_json(_normalized(row[field], resource.fields[field]))
+                for i, row in enumerate(records) if not weights or weights[i] > 0})
 
 
 def record_at(resource, index, registry=None):
@@ -209,6 +216,9 @@ def method_specs():
     schema = {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
     methods = [MethodSpec("sample_resource_" + t, "1", "Sample a versioned shared resource; fields with the same group and entity reuse one record", {"value": t}, schema)
         for t in PROTOTYPE_TYPES]
+    methods.extend(MethodSpec("copy_" + t, "1", "Copy a declared canonical value", {"value": t},
+        {"type": "object", "properties": {}, "additionalProperties": False}, inputs={"value": t})
+        for t in PROTOTYPE_TYPES)
     methods.append(MethodSpec("render_case", "1", "Deterministic string case rendering; equality is recovered by declared case normalization",
         {"value": "string"}, {"type": "object", "properties": {"case": {"enum": ["upper", "lower", "title"]}},
         "required": ["case"], "additionalProperties": False}, inputs={"value": "string"}))

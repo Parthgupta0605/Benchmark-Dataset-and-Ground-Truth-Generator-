@@ -185,7 +185,15 @@ def _builtin_sample(spec, parameters, keys, context):
             alphabet, width = parameters["alphabet"], parameters["width"]
             if len(set(alphabet)) != len(alphabet) or type(key) is not int or key < 1:
                 raise ValueError("Identifier alphabet must be distinct and entity coordinates must be positive integers")
-            ordinal = key - 1 + parameters["start"]
+            if context.get("entity_key_mode") == "determinant_tuple":
+                # A determinant hash identifies an assignment, not a requested
+                # ordinal. Choose within the declared namespace reproducibly.
+                available = len(alphabet) ** width - parameters["start"]
+                if available <= 0:
+                    raise ValueError("Identifier namespace exhausted")
+                ordinal = parameters["start"] + int(digest, 16) % available
+            else:
+                ordinal = key - 1 + parameters["start"]
             if ordinal >= len(alphabet) ** width:
                 raise ValueError("Identifier namespace exhausted")
             digits = []
@@ -202,6 +210,8 @@ def _builtin_sample(spec, parameters, keys, context):
             value = " ".join(words) + " " + digest[:16]
         elif spec.id == "render_case":
             value = getattr(context["inputs"][index]["value"], parameters["case"])()
+        elif spec.id.startswith("copy_") and spec.inputs == spec.outputs == {"value": spec.id.removeprefix("copy_")}:
+            value = context["inputs"][index]["value"]
         else:
             raise ValueError("builtin implementation unavailable")
         records.append({"value": value})
@@ -423,6 +433,44 @@ def validate_values(definition, entity_keys, values):
             by_value[token] = key
 
 
+def sample_operation(registry, operation, row_keys, readers, columns, seed, definitions):
+    """Resolve operation inputs and use canonical determinant values when declared."""
+    params = {name: p.value for name, p in operation.parameters.items()}
+    determinant_keyed = operation.kind == "determinant_sample"
+    sampling_keys = row_keys
+    if determinant_keyed:
+        from .join_observations import value_token
+        row_keys = [tuple(value_token(read(c, operation.input_paths.get(c)), columns[c].dtype)
+                          for c in operation.inputs) for read in readers]
+        if any(None in key for key in row_keys):
+            raise ValueError("Null determinant in vocabulary dependency: " + operation.id)
+        sampling_keys = list(dict.fromkeys(row_keys))
+        generated = sample_records(registry, operation.method, params, sampling_keys,
+                                   {"seed": seed, "contract_id": operation.id})
+        by_key = dict(zip(sampling_keys, generated))
+        records = [by_key[key] for key in row_keys]
+    else:
+        inputs = [{role: read(c, operation.input_paths.get(c)) for c, role in operation.input_fields.items()}
+                  for read in readers]
+        records = sample_records(registry, operation.method, params, row_keys,
+                                 {"seed": seed, "contract_id": operation.id, "inputs": inputs})
+    for column, field in operation.output_fields.items():
+        definition = definitions[column]
+        rate = definition.generation.nulls.value["rate"]
+        if not rate:
+            continue
+        namespace = ([params["resource_id"], params["resource_version"], params["group"]]
+                     if determinant_keyed else definition.joint_group or definition.id)
+        missing = set()
+        for key in sampling_keys:
+            token = to_json([seed, namespace, "null", key])
+            if int(hashlib.sha256(token.encode()).hexdigest(), 16) / 2**256 < rate:
+                missing.add(to_json(key))
+        records = [{**record, field: None} if to_json(key) in missing else record
+                   for key, record in zip(row_keys, records)]
+    return records
+
+
 def sample_records(registry, ref, parameters, entity_keys, context):
     """Execute an accepted operation method with aligned per-entity input records."""
     from .validator import parameter_errors
@@ -431,10 +479,13 @@ def sample_records(registry, ref, parameters, entity_keys, context):
         raise ValueError("operation method is not accepted")
     if method.spec.resources:
         raise ValueError("Operation resources require a verified runtime resolver")
+    nullable_copy = (not method.spec.implementation and method.spec.id.startswith("copy_")
+                     and method.spec.inputs == method.spec.outputs == {"value": method.spec.id.removeprefix("copy_")})
     if method.spec.inputs:
         inputs = context.get("inputs")
         if not isinstance(inputs, list) or len(inputs) != len(entity_keys) or any(set(r) != set(method.spec.inputs) or
-            any(not typed(r[k], dtype) for k, dtype in method.spec.inputs.items()) for r in inputs):
+            any(not ((nullable_copy and r[k] is None) or typed(r[k], dtype))
+                for k, dtype in method.spec.inputs.items()) for r in inputs):
             raise ValueError("Operation needs typed, nonnull input records aligned with entity_keys")
     errors = parameter_errors(parameters, method.spec.parameter_schema)
     if errors:
@@ -448,7 +499,8 @@ def sample_records(registry, ref, parameters, entity_keys, context):
     if not isinstance(records, list) or len(records) != len(entity_keys):
         raise ValueError("operation returned an invalid record count")
     if any(not isinstance(r, dict) or set(r) != set(method.spec.outputs) or
-           any(not typed(r[k], dtype) for k, dtype in method.spec.outputs.items()) for r in records):
+           any(not ((nullable_copy and r[k] is None) or typed(r[k], dtype))
+               for k, dtype in method.spec.outputs.items()) for r in records):
         raise ValueError("operation outputs violate method types")
     check_conditions(registry, method.spec, records, parameters, context)
     return records

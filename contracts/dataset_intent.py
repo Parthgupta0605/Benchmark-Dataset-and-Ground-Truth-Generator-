@@ -48,7 +48,8 @@ def reconcile(bundle, plan):
         c = attrs[target][1]
         expected = "decision" if target in decisions else "inherited" if c.entity_path else "resource" if target in covered else None
         if review.disposition != expected:
-            raise ValueError("Semantic review does not match executable ownership: " + target)
+            raise ValueError("Semantic review does not match executable ownership: " + target +
+                "; expected disposition=" + repr(expected) + ", got " + repr(review.disposition))
     for rel in plan.relationships:
         if rel.source in decisions or rel.target in decisions:
             raise ValueError("A derived output cannot also be written by a shared relationship: " + rel.id)
@@ -69,7 +70,7 @@ def reconcile(bundle, plan):
 def coverage(bundle, plan):
     from .shared_planning import handles
     attrs = handles(bundle)
-    return {"version": "1", "status": "model_reviewed" if plan.version == "4" else "legacy_not_reviewed",
+    return {"version": "1", "status": "covered_by_declared_laws" if plan.version == "4" else "legacy_not_reviewed",
             "reviewed_columns": len(plan.column_reviews),
             "nonstructural_columns": sum(not c.primary_key and not c.foreign_table for _, c in attrs.values()),
             "decisions": [asdict(d) for d in plan.decisions], "column_reviews": [asdict(r) for r in plan.column_reviews],
@@ -100,8 +101,20 @@ def relationship_inventory(bundle, plan, *, requirements=None):
                 and r.get("tolerance") == rel.tolerance for r in requirements or [])
             result[-1]["target_provenance"] = ("user_requirement" if supplied else
                 "model_hypothesis" if requirements is not None else "see_shared_plan_provenance")
-    result.extend({"kind": "value_dependency", "target": d.target, "operation": d.kind,
-                   "sources": [asdict(s) for s in d.sources], "basis": d.provenance_class}
-                  for d in plan.decisions if d.kind not in ("independent", "unsupported_capability"))
+            if rel.evidence.origin == "schema_explicit":
+                result[-1].update(basis="user_requirement", target_provenance="user_requirement")
+    for decision in plan.decisions:
+        if decision.kind in ("independent", "unsupported_capability"):
+            continue
+        entry = {"kind": "value_dependency", "target": decision.target, "operation": decision.kind,
+                 "sources": [asdict(source) for source in decision.sources], "basis": decision.provenance_class}
+        if decision.kind == "determinant_sample":
+            entry["dependency_type"] = "functional"
+        result.append(entry)
+    vocabulary_dependencies = [{"resource_id": resource.id, "resource_version": resource.version,
+        "dependent_field": field, "determinant_fields": determinants, "dependency_type": "functional",
+        "basis": resource.evidence.origin}
+        for resource in plan.resources for field, determinants in resource.dependencies.items() if determinants]
     return {"relationships": result, "certification": "declarations_only",
+            "vocabulary_dependencies": vocabulary_dependencies,
             "note": "Formulas/aggregates are value dependencies, not automatically invertible equality joins"}

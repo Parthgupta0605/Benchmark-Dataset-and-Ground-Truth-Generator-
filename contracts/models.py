@@ -8,7 +8,7 @@ from dataclasses import MISSING, asdict, dataclass, field, fields, is_dataclass
 from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 FORMAT_VERSION = "0.2"
-VALIDATOR_VERSION = "17"
+VALIDATOR_VERSION = "18"
 INTERFACE_VERSION = "1"
 Origin = Literal["schema_explicit", "ontology_explicit", "schema_conversion", "policy_default", "llm_proposed"]
 PhysicalType = Literal["string", "integer", "decimal", "number", "boolean", "date", "datetime", "json"]
@@ -195,11 +195,12 @@ class GenerationPolicy:
     locale: str = "en"
     reference_date: str | None = None
     allow_synthetic_assumptions: bool = True
-    repair_budget: int = 2
+    repair_budget: int = 0
     max_response_bytes: int = 1_000_000
     max_resources: int = 20
     max_resource_items: int = 1000
     policy_version: str = "1"
+    allow_model_defaults: bool = True
 
 
 @dataclass(frozen=True)
@@ -304,7 +305,7 @@ class Expression:
 @dataclass
 class Dependency:
     id: str
-    kind: Literal["formula", "lookup", "conditional", "joint", "temporal", "aggregate", "representation"]
+    kind: Literal["formula", "lookup", "conditional", "joint", "temporal", "aggregate", "representation", "determinant_sample"]
     inputs: list[str]
     outputs: list[str]
     evidence: Evidence

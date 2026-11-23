@@ -1,5 +1,4 @@
 """Population dispatch: dataset-wide shared groups and legacy parent scans."""
-import hashlib
 import json
 import math
 import os
@@ -13,7 +12,7 @@ from pathlib import Path
 import networkx as nx
 
 from .expressions import evaluate
-from .method_builder import sample_binding, sample_records, validate_values
+from .method_builder import sample_binding, sample_operation, sample_records, validate_values
 from .models import ContractRef, MembershipRule, decode, to_json, occurrence_definition
 from .population_config import PopulationScenario, validate_membership, reference_cardinality, validate_reference_membership, check_reference_counts
 from .population_plan import build_plan
@@ -346,16 +345,9 @@ def _execute(plans, registry, stage, store, counts, explicit_counts, seed, chunk
                 for row, value in zip(batch, values):
                     row[1][output] = value
             elif op:
-                records = sample_records(registry, op.method, {k: p.value for k, p in op.parameters.items()}, keys,
-                    {"seed": seed, "contract_id": op.id, "inputs": [{name: context[0](c, op.input_paths.get(c)) for c, name in op.input_fields.items()} for context in contexts]})
+                records = sample_operation(registry, op, keys, [context[0] for context in contexts], columns, seed, definitions)
                 for output, field in op.output_fields.items():
-                    definition = definitions[output]
                     values = [r[field] for r in records]
-                    rate = definition.generation.nulls.value["rate"]
-                    for i, key in enumerate(keys):
-                        token = to_json([seed, definition.joint_group or definition.id, "null", key])
-                        if int(hashlib.sha256(token.encode()).hexdigest(), 16) / 2 ** 256 < rate:
-                            values[i] = None
                     validate_chunk(output, keys, values)
                     for row, value in zip(batch, values):
                         row[1][output] = value

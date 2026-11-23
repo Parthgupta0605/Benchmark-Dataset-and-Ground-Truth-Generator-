@@ -3,10 +3,10 @@ name = "lakegen"
 version = "0.1.0"
 description = "Reimplementation of LAKEGEN: an LLM-based tabular corpus generator for evaluating dataset discovery"
 requires-python = ">=3.10"
-dependencies = ["rdflib>=7.0", "networkx>=3.0"]
+dependencies = ["rdflib>=7.0", "networkx>=3.0", "jsonschema>=4.23"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0", "jsonschema>=4.23"]
+dev = ["pytest>=8.0"]
 
 [build-system]
 requires = ["setuptools>=68"]

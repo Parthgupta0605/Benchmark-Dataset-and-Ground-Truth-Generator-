@@ -1,0 +1,485 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rdf:RDF
+   xmlns:owl="http://www.w3.org/2002/07/owl#"
+   xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+   xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/sale#forProduct">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#ObjectProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Sale"/>
+    <rdfs:range rdf:resource="https://example.org/btp/retail-inventory/v1#Product"/>
+    <rdfs:label>purchased product</rdfs:label>
+    <rdfs:comment>Connects a sale with the catalog product appearing on the sale.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/sale#saleNumber">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Sale"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Sale number</rdfs:label>
+    <rdfs:comment>Identifier assigned to a particular sale record.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#sku">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Product"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label xml:lang="en">SKU</rdfs:label>
+    <rdfs:comment xml:lang="en">Stock keeping unit recorded for a product in its catalog.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/account#accountName">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#CustomerAccount"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Account holder name</rdfs:label>
+    <rdfs:comment>Display name of the account holder in the customer account record.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/statement#totalPurchases">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#AccountStatement"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#decimal"/>
+    <rdfs:label>Purchase total</rdfs:label>
+    <rdfs:comment>Monetary total for purchases attributable to the account in this statement snapshot.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Ontology"/>
+    <owl:versionInfo>3.0 — shared-planner experiment fixture</owl:versionInfo>
+    <rdfs:comment>Small custom OWL 2 ontology for vehicle-product inventory, customer purchases and account statements. It provides business concepts, property descriptions, explicit entity relationships and selected structural constraints. It does not assert model-specific categorical distributions, value-overlap targets, name copying, cross-column formulas, equivalence between independent datatype properties, or rendering/conversion rules.</rdfs:comment>
+    <rdfs:label>BTP Vehicle Retail Inventory and Account Activity Ontology</rdfs:label>
+    <owl:versionIRI rdf:resource="https://example.org/btp/retail-inventory/v3"/>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="Nbb7bf1725e2540d0be201ce5fcba82a7">
+    <rdf:first rdf:resource="https://example.org/btp/retail-inventory/account#accountNumber"/>
+    <rdf:rest rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#weightKg">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Product"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#decimal"/>
+    <rdfs:label xml:lang="en">Net product mass</rdfs:label>
+    <rdfs:comment xml:lang="en">Reference net mass recorded for a product; numerical measurement is expressed in kilograms (kg).</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/account#openedOn">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#CustomerAccount"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#date"/>
+    <rdfs:label>Account opening date</rdfs:label>
+    <rdfs:comment>Date when the customer account was opened.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/account#locality">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#CustomerAccount"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Locality</rdfs:label>
+    <rdfs:comment>Name of the locality associated with the customer account.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/statement#statementNumber">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#AccountStatement"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Statement number</rdfs:label>
+    <rdfs:comment>Identifier assigned to a customer account statement.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/sale#unitPrice">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Sale"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#decimal"/>
+    <rdfs:label>Unit price</rdfs:label>
+    <rdfs:comment>Price charged per unit of the product on this sale.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#InventoryRecord">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Class"/>
+    <rdfs:label>InventoryRecord</rdfs:label>
+    <rdfs:comment>A dated record of quantities of a listed vehicle model in stock.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#inventoryRecordId">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#InventoryRecord"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#integer"/>
+    <rdfs:label>inventoryRecordId</rdfs:label>
+    <rdfs:comment xml:lang="en">An identifier for a particular inventory record.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/account#active">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#CustomerAccount"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#boolean"/>
+    <rdfs:label>Account active</rdfs:label>
+    <rdfs:comment>Whether the customer account is currently active.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="Na167327d5ed74ff2811798bf3d28d35d">
+    <rdf:first rdf:resource="https://example.org/btp/retail-inventory/v1#supplierCode"/>
+    <rdf:rest rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/sale#forAccount">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#ObjectProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Sale"/>
+    <rdfs:range rdf:resource="https://example.org/btp/retail-inventory/v1#CustomerAccount"/>
+    <rdfs:label>sale for account</rdfs:label>
+    <rdfs:comment>Connects a sale with the customer account through which it was purchased.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/sale#totalAmount">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Sale"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#decimal"/>
+    <rdfs:label>Sale amount</rdfs:label>
+    <rdfs:comment>Recorded monetary amount for the full quantity of items in this sale.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#weightGrams">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#ProductSpecification"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#decimal"/>
+    <rdfs:label xml:lang="en">Net product mass</rdfs:label>
+    <rdfs:comment xml:lang="en">Reference net mass recorded in a product specification; numerical measurement is expressed in grams (g).</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#Supplier">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Class"/>
+    <rdfs:label>Supplier</rdfs:label>
+    <rdfs:comment>An organization supplying vehicle-model listings to the retail catalog.</rdfs:comment>
+    <owl:hasKey rdf:nodeID="Na167327d5ed74ff2811798bf3d28d35d"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/product#bodyStyle">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Product"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Vehicle body style</rdfs:label>
+    <rdfs:comment>Descriptive vehicle body category such as hatchback, sedan or SUV.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="N24673cf67f8f46acb4f5c47430e63aa1">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Restriction"/>
+    <owl:onProperty rdf:resource="https://example.org/btp/retail-inventory/v1#hasSpecification"/>
+    <owl:cardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:cardinality>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/statement#customerName">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#AccountStatement"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Account holder name</rdfs:label>
+    <rdfs:comment>Account holder name printed on the customer account statement.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#Product">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Class"/>
+    <rdfs:label>Product</rdfs:label>
+    <rdfs:comment>A catalog listing of a vehicle model offered for retail purchase. A SKU identifies the catalog listing; different listings may share other descriptive categories.</rdfs:comment>
+    <owl:hasKey rdf:nodeID="N39c78ba93c6140efa7b0ff845a0f90a8"/>
+    <rdfs:subClassOf rdf:nodeID="N24673cf67f8f46acb4f5c47430e63aa1"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/supplier#postalCode">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Supplier"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Postal code</rdfs:label>
+    <rdfs:comment>Postal code for the geographic area of the supplier business location; recorded as text to preserve leading zeros.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#AccountStatement">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Class"/>
+    <rdfs:label>Account statement</rdfs:label>
+    <rdfs:comment>A snapshot statement summarizing purchase activity for one customer account.</rdfs:comment>
+    <rdfs:subClassOf rdf:nodeID="N79010eaae039432c98c85e156b1a074a"/>
+    <rdfs:subClassOf rdf:nodeID="N8707801040da4bfeb7af0513952e6912"/>
+    <owl:hasKey rdf:nodeID="N0259b15a0da84dd29a84dcbc6cb90fdf"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/account#country">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#CustomerAccount"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Country</rdfs:label>
+    <rdfs:comment>Country label for the customer account location.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/specification#sku">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:comment xml:lang="en">Stock keeping unit recorded in the specification document for the product it describes.</rdfs:comment>
+    <rdfs:label xml:lang="en">SKU</rdfs:label>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#ProductSpecification"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="N9293d006c206475aacf558dec558e9a6">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Restriction"/>
+    <owl:onProperty rdf:resource="https://example.org/btp/retail-inventory/sale#saleNumber"/>
+    <owl:cardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:cardinality>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#CustomerAccount">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Class"/>
+    <rdfs:label>Customer account</rdfs:label>
+    <rdfs:comment>A retail customer account that may have multiple purchase records and one current account statement.</rdfs:comment>
+    <rdfs:subClassOf rdf:nodeID="N602f367d654b4db884f9b9dbc2878756"/>
+    <rdfs:subClassOf rdf:nodeID="N1889463b85194b9c84ebfea774e096e8"/>
+    <owl:hasKey rdf:nodeID="Nbb7bf1725e2540d0be201ce5fcba82a7"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/product#powertrain">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Product"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Powertrain type</rdfs:label>
+    <rdfs:comment>Powertrain technology category of the listed vehicle-model configuration.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#describesProduct">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#ObjectProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#InverseFunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#ProductSpecification"/>
+    <rdfs:range rdf:resource="https://example.org/btp/retail-inventory/v1#Product"/>
+    <rdfs:label>describesProduct</rdfs:label>
+    <rdfs:comment xml:lang="en">Relates a specification to the product it describes.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/account#postalCode">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#CustomerAccount"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Postal code</rdfs:label>
+    <rdfs:comment>Postal code for the geographic area associated with the customer account; recorded as text to preserve leading zeros.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#Sale">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Class"/>
+    <rdfs:label>Sale</rdfs:label>
+    <rdfs:comment>A purchase entry for a catalog vehicle-model product made through a customer account.</rdfs:comment>
+    <rdfs:subClassOf rdf:nodeID="Need7db714cf24872adbf56bcfe0b0f40"/>
+    <rdfs:subClassOf rdf:nodeID="N337ec3e3510d4b3ca3212152796a16ac"/>
+    <rdfs:subClassOf rdf:nodeID="N9293d006c206475aacf558dec558e9a6"/>
+    <owl:hasKey rdf:nodeID="N059e4be4a7704b1eafad53c8625c66b0"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#supplierCountry">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Supplier"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Country</rdfs:label>
+    <rdfs:comment>Country associated with the supplier business location.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#productName">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Product"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>productName</rdfs:label>
+    <rdfs:comment>Human-readable display name of the vehicle-model catalog listing.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/account#hasStatement">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#ObjectProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#InverseFunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#CustomerAccount"/>
+    <rdfs:range rdf:resource="https://example.org/btp/retail-inventory/v1#AccountStatement"/>
+    <rdfs:label>has statement</rdfs:label>
+    <rdfs:comment>Connects a customer account with its current account statement.</rdfs:comment>
+    <owl:inverseOf rdf:resource="https://example.org/btp/retail-inventory/statement#forAccount"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#observedAt">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#InventoryRecord"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#dateTime"/>
+    <rdfs:label>observedAt</rdfs:label>
+    <rdfs:comment xml:lang="en">Time at which the inventory quantity was observed.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/sale#quantity">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Sale"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#integer"/>
+    <rdfs:label>Quantity</rdfs:label>
+    <rdfs:comment>Number of units of the catalog product included in this sale.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#ProductSpecification">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Class"/>
+    <rdfs:label>ProductSpecification</rdfs:label>
+    <rdfs:comment>A document describing one vehicle-model catalog listing and its reference measurements.</rdfs:comment>
+    <owl:hasKey rdf:nodeID="N430b19b8959c4e728516ffde38c9adc0"/>
+    <rdfs:subClassOf rdf:nodeID="N63db047a82e34b4db64fa0659483663c"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#forProduct">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#ObjectProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#InventoryRecord"/>
+    <rdfs:range rdf:resource="https://example.org/btp/retail-inventory/v1#Product"/>
+    <rdfs:label>forProduct</rdfs:label>
+    <rdfs:comment xml:lang="en">Identifies the product represented by an inventory record.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/statement#generatedAt">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#AccountStatement"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#dateTime"/>
+    <rdfs:label>Statement generated at</rdfs:label>
+    <rdfs:comment>Timestamp at which this snapshot account statement was generated.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/product#modelCode">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Product"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Vehicle model code</rdfs:label>
+    <rdfs:comment>Manufacturer-facing designation used to identify the vehicle model offered in the catalog.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#specificationCode">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#ProductSpecification"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>specificationCode</rdfs:label>
+    <rdfs:comment xml:lang="en">Identifier assigned to a product specification.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#supplierName">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Supplier"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>supplierName</rdfs:label>
+    <rdfs:comment xml:lang="en">Human-readable name of the supplier.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#approvedOn">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#ProductSpecification"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#date"/>
+    <rdfs:label>approvedOn</rdfs:label>
+    <rdfs:comment xml:lang="en">Date on which the specification was approved.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#hasSpecification">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#ObjectProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Product"/>
+    <rdfs:range rdf:resource="https://example.org/btp/retail-inventory/v1#ProductSpecification"/>
+    <owl:inverseOf rdf:resource="https://example.org/btp/retail-inventory/v1#describesProduct"/>
+    <rdfs:label>hasSpecification</rdfs:label>
+    <rdfs:comment xml:lang="en">Links a product to its product specification.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/product#listPrice">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Product"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#decimal"/>
+    <rdfs:label>Catalog unit price</rdfs:label>
+    <rdfs:comment>Unit sale price associated with this catalog listing, expressed in one consistent retail currency.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/account#accountNumber">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#CustomerAccount"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Account number</rdfs:label>
+    <rdfs:comment>Identifier assigned to a customer account in the retail system.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="N059e4be4a7704b1eafad53c8625c66b0">
+    <rdf:first rdf:resource="https://example.org/btp/retail-inventory/sale#saleNumber"/>
+    <rdf:rest rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#supplierCode">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Supplier"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>supplierCode</rdfs:label>
+    <rdfs:comment xml:lang="en">Identifier assigned to a supplier.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/sale#accountName">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Sale"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Account holder name</rdfs:label>
+    <rdfs:comment>Account holder name shown on the receipt for this sale.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#active">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Product"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#boolean"/>
+    <rdfs:label>active</rdfs:label>
+    <rdfs:comment xml:lang="en">Whether the product is active in the catalog.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/sale#soldOn">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Sale"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#date"/>
+    <rdfs:label>Sale date</rdfs:label>
+    <rdfs:comment>Date on which this purchase was recorded.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#quantity">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#InventoryRecord"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#integer"/>
+    <rdfs:label>quantity</rdfs:label>
+    <rdfs:comment xml:lang="en">Number of units recorded in the inventory record.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/statement#forAccount">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#ObjectProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#InverseFunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#AccountStatement"/>
+    <rdfs:range rdf:resource="https://example.org/btp/retail-inventory/v1#CustomerAccount"/>
+    <rdfs:label>statement for account</rdfs:label>
+    <rdfs:comment>Connects the account statement with the customer account it summarizes.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="N1889463b85194b9c84ebfea774e096e8">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Restriction"/>
+    <owl:onProperty rdf:resource="https://example.org/btp/retail-inventory/account#accountNumber"/>
+    <owl:cardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:cardinality>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/v1#suppliedBy">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#ObjectProperty"/>
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Product"/>
+    <rdfs:range rdf:resource="https://example.org/btp/retail-inventory/v1#Supplier"/>
+    <rdfs:label>suppliedBy</rdfs:label>
+    <rdfs:comment xml:lang="en">Relates a product to its supplier.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="N337ec3e3510d4b3ca3212152796a16ac">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Restriction"/>
+    <owl:onProperty rdf:resource="https://example.org/btp/retail-inventory/sale#forProduct"/>
+    <owl:cardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:cardinality>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="N63db047a82e34b4db64fa0659483663c">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Restriction"/>
+    <owl:onProperty rdf:resource="https://example.org/btp/retail-inventory/v1#describesProduct"/>
+    <owl:cardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:cardinality>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="N430b19b8959c4e728516ffde38c9adc0">
+    <rdf:first rdf:resource="https://example.org/btp/retail-inventory/v1#specificationCode"/>
+    <rdf:rest rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"/>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="N0259b15a0da84dd29a84dcbc6cb90fdf">
+    <rdf:first rdf:resource="https://example.org/btp/retail-inventory/statement#statementNumber"/>
+    <rdf:rest rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/supplier#locality">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Supplier"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Locality</rdfs:label>
+    <rdfs:comment>Name of the locality associated with the supplier business location.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="N79010eaae039432c98c85e156b1a074a">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Restriction"/>
+    <owl:onProperty rdf:resource="https://example.org/btp/retail-inventory/statement#forAccount"/>
+    <owl:cardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:cardinality>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="N602f367d654b4db884f9b9dbc2878756">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Restriction"/>
+    <owl:onProperty rdf:resource="https://example.org/btp/retail-inventory/account#hasStatement"/>
+    <owl:cardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:cardinality>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="N39c78ba93c6140efa7b0ff845a0f90a8">
+    <rdf:first rdf:resource="https://example.org/btp/retail-inventory/v1#sku"/>
+    <rdf:rest rdf:resource="http://www.w3.org/1999/02/22-rdf-syntax-ns#nil"/>
+  </rdf:Description>
+  <rdf:Description rdf:about="https://example.org/btp/retail-inventory/product#make">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#DatatypeProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-inventory/v1#Product"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label>Vehicle manufacturer</rdfs:label>
+    <rdfs:comment>Brand or manufacturer of the listed vehicle model.</rdfs:comment>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="Need7db714cf24872adbf56bcfe0b0f40">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Restriction"/>
+    <owl:onProperty rdf:resource="https://example.org/btp/retail-inventory/sale#forAccount"/>
+    <owl:cardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:cardinality>
+  </rdf:Description>
+  <rdf:Description rdf:nodeID="N8707801040da4bfeb7af0513952e6912">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#Restriction"/>
+    <owl:onProperty rdf:resource="https://example.org/btp/retail-inventory/statement#statementNumber"/>
+    <owl:cardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:cardinality>
+  </rdf:Description>
+</rdf:RDF>

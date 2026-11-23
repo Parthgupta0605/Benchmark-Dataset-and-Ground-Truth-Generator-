@@ -34,7 +34,7 @@ class RenderingDecision:
 @dataclass
 class SemanticDecision:
     target: str
-    kind: Literal["independent", "dependent_date", "mapping", "formula", "method", "aggregate", "inherit", "representation", "unsupported_capability"]
+    kind: Literal["independent", "dependent_date", "mapping", "formula", "method", "aggregate", "inherit", "representation", "unsupported_capability", "determinant_sample"]
     rationale: str
     method_id: str | None = None
     method_version: str = "1"

@@ -19,7 +19,7 @@ from ontology.audit import audit
 from ontology.loader import build_catalog, load_with_imports
 from ontology.parser import build_ontology
 from ontology.schema_builder import build_schemata
-from scripts.pipeline_options import add_model_options, add_policy_options, generation_policy, export_contracts, planning_hints
+from scripts.pipeline_options import add_model_options, add_policy_options, generation_policy, export_contracts, planning_hints, model_transport
 
 
 def load_pipeline_inputs(ontology, catalog=None, format=None):
@@ -108,6 +108,7 @@ def _run():
             module, factory = args.provider.split(":", 1)
             provider = getattr(importlib.import_module(module), factory)()
             atomic_json(args.out / "model.json", {"provider_factory": args.provider,
+                "evidence_transport": args.evidence_transport,
                 "identity": "see per-request provider metadata in planning results"})
         else:
             provider = OllamaAdapter(args.model, args.base_url, num_ctx=args.num_ctx, max_tokens=args.max_tokens,
@@ -120,17 +121,19 @@ def _run():
             if selected is None and not args.shared_plan:
                 raise ValueError("Model is not installed. Run: ollama pull " + args.model)
             atomic_json(args.out / "model.json", {"ollama": version, "model": selected,
+                "evidence_transport": args.evidence_transport,
                 "supplied_shared_plan": bool(args.shared_plan),
                 "mode": args.mode, "num_ctx": args.num_ctx, "max_tokens": args.max_tokens, "seed": args.seed,
                 "temperature": args.temperature, "top_p": args.top_p, "presence_penalty": args.presence_penalty,
                 "num_thread": args.num_thread,
                 "thinking": args.thinking, "profile": str(args.profile) if args.profile else None})
+        provider = model_transport(provider, args)
         from contracts.extension_workflow import ExtensionCoordinator
         reviewer = None
         if args.extension_reviewer:
             module, factory = args.extension_reviewer.split(":", 1)
             reviewer = getattr(importlib.import_module(module), factory)()
-        coordinator = ExtensionCoordinator(provider, reviewer) if args.enable_extensions else None
+        coordinator = ExtensionCoordinator(provider, reviewer, repair_budget=policy.repair_budget) if args.enable_extensions else None
         counts = json.loads(args.row_counts.read_text(encoding="utf-8")) if args.row_counts else None
         planner = Planner(registry, provider, args.out, policy,
             planning_mode=args.mode if args.mode in ("semantic", "shared") else None,
@@ -165,6 +168,8 @@ def _run():
                 sum(m.get("usage", {}).get("api_calls", 0) for m in planner.shared_provider_metadata),
             "shared_provider_metadata": planner.shared_provider_metadata,
             "cache_hits": sum(r.cache_hit for r in results)}
+        if planner.shared_fallback is not None:
+            report["planning"]["model_fallback"] = planner.shared_fallback
         counts = json.loads(args.row_counts.read_text(encoding="utf-8")) if args.row_counts else None
         scenario = json.loads(args.scenario.read_text(encoding="utf-8")) if args.scenario else None
         population_runner = assurance.populate if assurance is not None else populate
@@ -231,14 +236,14 @@ def main():
     original_argv = sys.argv[:]
     with tempfile.TemporaryDirectory(prefix=".pipeline-", dir=output.parent) as directory:
         stage = Path(directory)
-        for name in ("registry.json", "cache", "runs", "model_calls", "shared_planning"):
+        for name in ("registry.json", "cache", "runs", "model_calls", "prompt_projection", "shared_planning"):
             source, target = output / name, stage / name
             if source.is_dir():
                 shutil.copytree(source, target)
             elif source.is_file():
                 shutil.copy2(source, target)
         if output.exists():
-            owned = {"registry.json", "cache", "runs", "model_calls", "schema.json", "schema_audit.json", "ontology_load_report.json",
+            owned = {"registry.json", "cache", "runs", "model_calls", "prompt_projection", "schema.json", "schema_audit.json", "ontology_load_report.json",
                      "input.json", "input_blocked.json", "ontology_evidence.json", "ontology_evidence_audit.json", "capabilities", "assurance", "model.json", "generator_catalog.json", "planning_results.json", "generated_contract.json", "population", "pipeline_report.json", "semantic_preflight.json", "RESULTS.md",
                      "policy.json", "generation_plan.json", "generation_plan_validation.json", "shared_plan.json", "shared_plan_provenance.json", "shared_intent.json", "vocabulary_preparation.json", "dataset_preflight.json", "shared_planning",
                      "semantic_review.json", "relationship_inventory.json", "pending_review.json", "generation_groups.json", "resource_catalog.json", "materialized_vocabularies.json"}
