@@ -15,7 +15,7 @@ from .models import (AttributeContract, ContractRef, Dependency, Evidence, Expre
     InputColumn, Identity, MethodSpec, OccurrenceRepresentation, Parameter, Variation, decode,
     json_schema, to_json)
 from .registry import contract_id
-from .unit_rules import UNITS, conversion, normalize_unit
+from .unit_rules import UNITS, conversion, normalize_unit, same_unit
 from .capabilities import CapabilityRequest, validate_request
 
 IR_VERSION = "1"
@@ -710,6 +710,15 @@ def compile_semantic(payload, plan, model):
                 raise SemanticError("physical_unit_type", h, h)
         if d.canonical_unit and canonical_unit != normalize_unit(d.canonical_unit):
             raise SemanticError("hard_requirement_conflict", "Source physical unit is authoritative", h)
+        target_unit = canonical_unit or column.identity.context.get("unit")
+        if target_unit and method == "copy_" + column.dtype and len(d.sources) == 1:
+            source_handle = d.sources[0].attribute_ref
+            source = attrs[source_handle]
+            source_unit = next((fact["value"] for fact in source.get("facts", []) if fact["predicate"] == "unit"),
+                               (source.get("identity") or {}).get("context", {}).get("unit"))
+            if source_unit and not same_unit(source_unit, target_unit):
+                raise SemanticError("copy_unit_mismatch",
+                    f"{source_handle} ({source_unit}) to {h} ({target_unit}) needs an explicit unit conversion", h)
         unique = enforced.get("unique", Parameter(d.unique, Evidence("llm_proposed", model))).value
         null_rate = d.null_rate
         if enforced.get("nullable") and enforced["nullable"].value is False:

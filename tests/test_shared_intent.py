@@ -1,10 +1,12 @@
 """Exercise the model-facing response through the actual shared planner."""
 import json
+from copy import deepcopy
+from decimal import Decimal
 
 import pytest
 
 from contracts import FakeAdapter, Planner
-from contracts.models import GenerationPolicy
+from contracts.models import Evidence, Fact, GenerationPolicy, Identity, InputColumn
 from contracts.population import populate
 from contracts.shared_intent import _overlap_sizes
 from tests.test_shared_resources import bundle, overlap_fixture, registry
@@ -260,3 +262,92 @@ def test_partial_shared_proposal_retains_executable_rules_and_marks_defaults(tmp
     populate(data, results, reg, tmp_path / "population", row_count=5)
     rows = json.loads((tmp_path / "population/rows.json").read_text())
     assert all(row["amount"] == 7 and row["doubled"] == 14 for row in rows["Alpha"])
+
+
+@pytest.mark.parametrize("names", [
+    ("Wells", "Inspections", "Depth", "Recorded", "Depth cm", "Follow-up"),
+    ("R", "S", "v1", "v2", "v3", "v4"),
+])
+def test_shared_dependency_rules_use_units_and_date_paths_under_renaming(tmp_path, names):
+    first, second, depth, when, converted, followup = names
+    data = bundle([])
+    parent, child = data.tables
+    parent.name, child.name = first, second
+    unit_evidence = Evidence("schema_explicit", "test measurement units")
+    parent.columns += [
+        InputColumn("depth", depth, "decimal", Identity("urn:well", "urn:depth"),
+                    facts=[Fact("unit", "m", unit_evidence)]),
+        InputColumn("when", when, "date", Identity("urn:well", "urn:recorded")),
+    ]
+    child.columns += [
+        InputColumn("parent", "related", "integer", parent.columns[0].identity, entity_path=["urn:link"],
+                    foreign_table=parent.id, foreign_column=parent.columns[0].id),
+        InputColumn("converted", converted, "decimal", Identity("urn:inspection", "urn:depth_cm"),
+                    facts=[Fact("unit", "cm", unit_evidence)]),
+        InputColumn("followup", followup, "date", Identity("urn:inspection", "urn:follow_up")),
+    ]
+    source = first + "." + depth
+    target = second + "." + converted
+    intent = {"resources": [], "relationships": [], "unresolved": [], "columns": {
+        source: {"kind": "independent", "method_id": "sample_decimal",
+                 "parameters": {"min": 1.25, "max": 1.25, "scale": 2}, "rationale": "Synthetic measurement."},
+        first + "." + when: {"kind": "independent", "method_id": "sample_date",
+            "parameters": {"start": "2023-02-01", "end": "2023-02-01"}, "rationale": "Observation date."},
+        target: {"kind": "formula", "sources": [{"attribute_ref": source}],
+                 "expression": {"op": "multiply", "args": [{"column": source}, {"literal": 100}]},
+                 "rationale": "Express the linked measurement in centimeters."},
+        second + "." + followup: {"kind": "dependent_date", "sources": [{"attribute_ref": first + "." + when}],
+            "parameters": {"start": "2023-02-01", "end": "2023-02-02", "min_days": 1},
+            "rationale": "The follow-up occurs after the observation."},
+    }}
+    reg = registry(tmp_path)
+    planner = Planner(reg, live_response(intent), tmp_path / "planning", planning_mode="shared")
+    results = planner.plan_bundle(data)
+    assert all(result.validation.executable for result in results)
+    populate(data, results, reg, tmp_path / "population", row_count=3)
+    rows = json.loads((tmp_path / "population/rows.json").read_text())[second]
+    assert all(Decimal(row[converted]) == 125 and row[followup] == "2023-02-02" for row in rows)
+
+    wrong = deepcopy(intent)
+    wrong["columns"][target] = {"kind": "copy", "source": {"attribute_ref": source},
+                                "rationale": "An invalid raw copy of a different unit."}
+    isolated = tmp_path / "rejected"
+    planner = Planner(registry(isolated), live_response(wrong), isolated, GenerationPolicy(allow_model_defaults=False),
+                      planning_mode="shared")
+    last = planner.plan_bundle(data)[-1]
+    assert not last.validation.executable and any(issue.code == "copy_unit_mismatch" for issue in last.validation.issues)
+
+
+def test_ranked_rules_use_exact_then_conditional_then_model_backup(tmp_path):
+    data = bundle(["start", "exact", "conditional", "backup"])
+    columns = {}
+    for table in data.tables:
+        for column in table.columns[1:]:
+            column.dtype = "date"
+            day = "2023-01-01" if column.name == "start" else "2023-02-01"
+            columns[table.name + "." + column.name] = {
+                "kind": "independent", "method_id": "sample_date",
+                "parameters": {"start": day, "end": day}, "rationale": "Backup generator."}
+    conditional = {"kind": "dependent_date", "sources": [{"attribute_ref": "Alpha.start"}],
+                   "parameters": {"start": "2023-01-02", "end": "2023-01-02", "min_days": 1},
+                   "rationale": "Sample after the source."}
+    exact = {"kind": "copy", "source": {"attribute_ref": "Alpha.start"}, "rationale": "Copy the same event date."}
+    unreachable = {"kind": "copy", "source": {"attribute_ref": "Beta.start"},
+                   "rationale": "This value has no source relationship path."}
+    raw = {"resources": [], "relationships": [], "unresolved": [], "columns": columns,
+           "preferred_rules": {"Alpha.exact": [conditional, exact], "Alpha.conditional": [unreachable, conditional],
+                               "Alpha.backup": [unreachable]}}
+    reg = registry(tmp_path)
+    planner = Planner(reg, live_response(raw), tmp_path / "planning", planning_mode="shared")
+    results = planner.plan_bundle(data)
+    assert all(result.validation.executable for result in results)
+    selection = planner.shared_rule_selection
+    assert selection["missing_independent_backups"] == []
+    assert selection["targets"]["Alpha.exact"]["law"]["kind"] == "copy"
+    assert selection["targets"]["Alpha.conditional"]["law"]["kind"] == "dependent_date"
+    assert selection["targets"]["Alpha.backup"]["selected"] == "model_backup"
+    assert not planner.shared_fallback["defaulted_columns"]
+    populate(data, results, reg, tmp_path / "population", row_count=3)
+    rows = json.loads((tmp_path / "population/rows.json").read_text())["Alpha"]
+    assert all(row["exact"] == "2023-01-01" and row["conditional"] == "2023-01-02"
+               and row["backup"] == "2023-02-01" for row in rows)

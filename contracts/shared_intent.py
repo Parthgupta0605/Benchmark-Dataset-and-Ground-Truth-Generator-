@@ -11,54 +11,76 @@ from .models import to_json
 from .shared_models import shared_plan_schema
 
 
-INTENT_VERSION = "7"
-INTENT_PROMPT = """Use the ontology and schema as evidence. Return JSON with columns, resources,
-relationships and unresolved. Write one rule in columns for every column_requirements
-target marked model_selects. Primary keys, foreign keys and inherited values are
-planner-owned and may still be inputs.
+INTENT_VERSION = "8"
+INTENT_PROMPT = """Use the ontology and schema as evidence. Return JSON with columns, preferred_rules,
+resources, relationships and unresolved. In columns, give every column_requirements
+target marked model_selects an independent backup generator. For each dependency
+or vocabulary law you find, put the executable law in preferred_rules[target], an
+array of up to two candidates. Provide the backup even when there is a preferred
+rule. The planner ranks exact dependencies first, conditional and vocabulary laws
+next, and the independent backup last. Keys and inherited values remain planner-owned.
 
-Find supported dependencies from column meanings, constraints and relationship paths.
+Review the full schema before choosing independent generators. For each writable
+column, look for facts owned by the same entity, determinants and mappings, weaker
+associations, arithmetic inputs, related rows, time ordering, and differing units.
+The supplied ontology, schema and evidence define the world for this synthetic run.
+Use only modeled entities, fields, relationships and constraints as factors in a law.
+When synthetic assumptions are allowed, use the simplest rule supported by the
+column descriptions and supplied paths, and state the assumption in rationale.
+Give the dependency actual input handles and an executable preferred rule. Use
+unresolved for a concrete conflict, missing required modeled input or path, or an
+unsupported operation. Give the affected handles and reason. Keep source facts and
+synthetic assumptions distinct.
+
 Choose a rule based on how each value is obtained:
-* independent generates the column's own values. Use kind=independent with method_id
-  and parameters from generator_catalog. Use this when no dependency is supported
-  and the column has no shared vocabulary. Choose bounds, dates and weights as synthetic
-  assumptions where allowed.
 * vocabulary samples a typed field from a reusable category domain. Use kind=vocabulary
   with resource_id and field. In resources, declare id, typed fields and rationale,
   or select an existing resource. Supply categorical seeds or the field's method_id
   and parameters under generators. Set examples_complete only for a complete list
   of joint records. Include sources when a determinant column or tuple fixes the
   chosen category. Use dependencies for determinants within the resource itself.
+  For weaker associations, use supported conditional methods or weighted joint
+  records. A tendency alone does not establish a fixed determinant.
 * copy reuses a value from another column. source.attribute_ref must differ from the
-  target and have a compatible type. For cross-table copies use relation_paths from
-  the output table to the source table. Supply source.relation_ref when multiple paths
-  fit. reverse_fk_handles marks an allowed reverse step. Omit role for a copy.
+  target and have a compatible type and physical unit. Align copies by the entity
+  reached through relation_paths from output to source, including a proven reverse
+  step. Supply source.relation_ref when multiple paths fit. Omit role for a copy.
+* mapping uses one source and parameters.mapping for a complete string lookup.
+* dependent_date uses one date source and parameters.start, end, min_days and
+  max_days where needed to express a justified absolute window or relative lag.
 * formula computes one value from scalar inputs. Use add, subtract, multiply or divide
   and supply the actual operands in expression.args. Include every referenced column
   in sources. For scalar cross-table inputs use relation_paths from output to input
-  and select relation_ref if multiple paths fit.
+  and select relation_ref if multiple paths fit. When linked columns express the same
+  physical quantity in different units, use an explicit numeric conversion formula
+  with its input and rounding precision, or a supported registered unit rendering.
+  Put a supported conversion or computation in preferred_rules even when its
+  rationale needs an allowed synthetic assumption.
 * aggregate summarizes multiple source rows. Put sum, count, min, max or mean in
   parameters.function and name one input column in sources. group_path lists FK column
   handles in order from source to output. Choose it if more than one route fits.
   State the row or time scope and use aggregate_filter when the scope requires it.
+  When the supplied scenario gives no narrower scope, use the linked rows in the
+  generated cohort and state that assumption.
+* independent is the backup in columns. Use method_id and parameters from
+  generator_catalog to generate the column on its own if no preferred rule applies.
 
 Format examples only. Choose handles and parameters from the supplied task:
-{"kind":"independent","method_id":"sample_datetime","parameters":{"start":"2020-01-01T00:00:00Z","end":"2020-12-31T23:59:59Z","step_seconds":1},"rationale":"Generate an event time within the assumed window."}
+{"columns":{"Entry.result":{"kind":"independent","method_id":"sample_integer","parameters":{"min":0,"max":100},"rationale":"Backup range."}},"preferred_rules":{"Entry.result":[{"kind":"formula","rationale":"Multiply scalar inputs.","sources":[{"attribute_ref":"Entry.x"},{"attribute_ref":"Entry.y"}],"expression":{"op":"multiply","args":[{"column":"Entry.x"},{"column":"Entry.y"}]}}]}}
 {"kind":"vocabulary","resource_id":"categories","field":"value","rationale":"Sample from the reusable category domain."}
-{"kind":"formula","rationale":"Multiply two scalar values.","sources":[{"attribute_ref":"Entry.x"},{"attribute_ref":"Entry.y"}],"expression":{"op":"multiply","args":[{"column":"Entry.x"},{"column":"Entry.y"}]}}
 {"kind":"aggregate","rationale":"Sum all input rows linked to this output.","sources":[{"attribute_ref":"Entry.amount"}],"parameters":{"function":"sum"},"group_path":["Entry.owner","Owner.summary"]}
 
 Review repeated categorical domains across tables for plausible joins. Give each
 relationship a kind, source, target and rationale. Use keyed_reuse with source_key
 and target_key when aligned entity keys determine the same category. Use value_overlap
 when independent populations can share part of a domain. Propose metric, target_overlap
-and tolerance where the scenario leaves them open. Give both overlap endpoints
-kind=vocabulary with the same resource_id and field. The planner calculates support
+and tolerance where the scenario leaves them open. Give both overlap endpoints a
+preferred vocabulary rule with the same resource_id and field. The planner calculates support
 sizes and samples values. Use case, mapping or registered unit views for different
 representations of one canonical value. Record uncertain matches as correspondences.
 Matching labels alone do not establish identity or a functional dependency.
 
-Check that each writable target has a rule and that every proposed overlap has both
+Check that each writable target has a backup and that every proposed overlap has both
 vocabulary bindings. Put unresolved requirements in unresolved. For missing domain
 parameters, use allowed synthetic assumptions and state them in rationale. Return JSON only."""
 
@@ -193,7 +215,13 @@ def intent_schema(registry, bundle, relation_paths):
             branches_by_target[target].append(assignment)
     props["columns"] = {"type": "object", "additionalProperties": False,
         "properties": {h: {"anyOf": branches} for h, branches in branches_by_target.items()},
-        "description": "Exactly one law per writable column. Missing laws are diagnosed by the planner."}
+        "description": "One independent backup generator per writable column when using preferred_rules."}
+    props["preferred_rules"] = {"type": "object", "additionalProperties": False,
+        "properties": {h: {"type": "array", "minItems": 1, "maxItems": 2,
+                           "items": {"anyOf": [branch for branch in branches
+                                               if branch["properties"]["kind"]["enum"] != ["independent"]]}}
+                       for h, branches in branches_by_target.items()},
+        "description": "Ranked executable dependency or vocabulary candidates keyed by writable target."}
     # A model reporting a genuine unresolved conflict may leave laws missing.
     return schema
 

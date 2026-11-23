@@ -12,6 +12,52 @@ from .temporal import bound_value, format_timestamp
 from .vocabulary_preparation import _rows
 
 
+def law_priority(law):
+    kind = law["kind"]
+    if kind in ("copy", "formula", "aggregate", "mapping") or (kind == "vocabulary" and law.get("sources")):
+        return 0
+    return 2 if kind == "independent" else 1
+
+
+def rank_intent(raw, schema):
+    """Separate ranked alternatives from the single-writer compiler input."""
+    intent = deepcopy(raw)
+    preferences = intent.pop("preferred_rules", {})
+    backups = intent.get("columns")
+    backups = backups if isinstance(backups, dict) else {}
+    intent["columns"] = dict(backups)
+    slots = schema["properties"]["columns"]["properties"]
+    preference_slots = schema["properties"]["preferred_rules"]["properties"]
+    validator = Draft202012Validator(schema)
+    issues, alternatives = [], {}
+    if not isinstance(preferences, dict):
+        issues.append({"reason": "preferred_rules must map writable handles to candidate lists"})
+        preferences = {}
+    for target, candidates in preferences.items():
+        if target not in preference_slots or not isinstance(candidates, list) or not 1 <= len(candidates) <= 2:
+            issues.append({"target": target, "reason": "invalid preferred candidate list"})
+            continue
+        candidate_schema = preference_slots[target]["items"]
+        valid = []
+        for law in candidates:
+            if validator.evolve(schema=candidate_schema).is_valid(law):
+                valid.append(law)
+            else:
+                issues.append({"target": target, "proposal": law, "reason": "candidate does not match the typed interface"})
+        if valid:
+            ordered = sorted(valid, key=law_priority)
+            intent["columns"][target] = ordered[0]
+            alternatives[target] = [law for law in ordered[1:] if law != ordered[0]]
+            if target in backups and backups[target] not in ordered:
+                alternatives[target].append(backups[target])
+    valid_backups = {target: law for target, law in backups.items()
+                     if target in slots and isinstance(law, dict) and law.get("kind") == "independent"
+                     and validator.evolve(schema=slots[target]).is_valid(law)}
+    audit = {"missing_independent_backups": sorted(set(slots) - valid_backups.keys()),
+             "invalid_candidates": issues, "proposed_targets": sorted(preferences)}
+    return intent, alternatives, valid_backups, audit
+
+
 def default_law(column, rows, policy, facts):
     """Choose a mechanical generator using only type and enforceable bounds."""
     dtype = column.dtype
@@ -81,13 +127,15 @@ def default_law(column, rows, policy, facts):
             "method_id": method, "parameters": parameters}
 
 
-def recover_intent(bundle, raw, hints, policy, schema, evaluate, hard_requirements, original_error):
+def recover_intent(bundle, raw, hints, policy, schema, evaluate, hard_requirements, original_error,
+                   *, alternatives=None, model_backups=None):
     """Retain executable rules, using local compilation to isolate a failed component."""
     attrs = handles(bundle)
     slots = schema["properties"]["columns"]["properties"]
     validator = Draft202012Validator(schema)
     proposed = raw.get("columns")
-    proposed = proposed if isinstance(proposed, dict) else {}
+    proposed = dict(proposed) if isinstance(proposed, dict) else {}
+    alternatives, model_backups = alternatives or {}, model_backups or {}
     defaults, replacements, omissions = {}, {}, []
     required_pairs = {(rule["source"], rule["target"]) for rule in hints.get("required_value_overlaps", [])}
     protected = {handle for pair in required_pairs for handle in pair}
@@ -95,7 +143,12 @@ def recover_intent(bundle, raw, hints, policy, schema, evaluate, hard_requiremen
     for rule in hard_requirements:
         if rule["hard"]:
             source_rules.setdefault(rule["column_id"], []).append(rule)
-    for target, slot in slots.items():
+
+    def usable(target, law):
+        return (law is not None and validator.evolve(schema=slots[target]).is_valid(law)
+                and not (law["kind"] == "copy" and law["source"]["attribute_ref"] == target))
+
+    for target in slots:
         table, column = attrs[target]
         facts = {f.predicate: f.value for f in column.facts}
         for rule in source_rules.get(column.id, []):
@@ -109,8 +162,12 @@ def recover_intent(bundle, raw, hints, policy, schema, evaluate, hard_requiremen
         if target not in protected:
             defaults[target] = (column, _rows(table, hints), facts)
         law = proposed.get(target)
-        if law is None or not validator.evolve(schema=slot).is_valid(law) or (
-                law["kind"] == "copy" and law["source"]["attribute_ref"] == target):
+        if not usable(target, law):
+            alternate = next((item for item in alternatives.get(target, []) if usable(target, item)), None)
+            if alternate is not None:
+                proposed[target] = alternate
+                omissions.append({"section": "columns", "target": target, "item": law, "reason": "invalid preferred rule"})
+                continue
             if target in protected:
                 raise ValueError("No usable model rule for an explicit requirement: " + target)
             source = law.get("source") if isinstance(law, dict) else None
@@ -183,18 +240,27 @@ def recover_intent(bundle, raw, hints, policy, schema, evaluate, hard_requiremen
                 omissions.append({"section": section, "item": item, "reason": str(exc)})
                 if section == "columns":
                     replacements.update({target: str(exc) for target in item})
+                return False
             else:
                 baseline = trial
+                return True
 
+        eligible_backups = {target: law for target, law in model_backups.items() if target not in protected}
+        if eligible_backups and not admit("columns", eligible_backups):
+            for target, law in eligible_backups.items():
+                admit("columns", {target: law})
         pending = {target: law for target, law in columns.items() if target not in protected}
         # Keep joint resources together and isolated from unrelated generators.
         for resource in sorted({law["resource_id"] for law in pending.values() if law["kind"] == "vocabulary"}):
             members = {target: law for target, law in pending.items() if law.get("resource_id") == resource}
-            admit("columns", members)
-            for target in members:
-                pending.pop(target)
-        for target, law in pending.items():
-            admit("columns", {target: law})
+            if admit("columns", members):
+                for target in members:
+                    pending.pop(target)
+        ordered = sorted(pending.items(), key=lambda item: law_priority(item[1])) if alternatives else pending.items()
+        for target, law in ordered:
+            for candidate in [law, *alternatives.get(target, [])]:
+                if usable(target, candidate) and admit("columns", {target: candidate}):
+                    break
         for rel in intent["relationships"]:
             if rel not in baseline["relationships"]:
                 admit("relationships", [rel])

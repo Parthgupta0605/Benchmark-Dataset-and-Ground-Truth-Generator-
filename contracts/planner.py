@@ -66,6 +66,7 @@ class Planner:
         self.shared_provider_metadata = []
         self._shared_bundle_key = None
         self.shared_fallback = None
+        self.shared_rule_selection = None
         if self.planning_mode not in ("semantic", "legacy"):
             raise ValueError("Unknown planning mode")
         if self.shared_planning and self.planning_mode != "semantic":
@@ -92,6 +93,7 @@ class Planner:
         self.shared_plan = None
         self.shared_provider_metadata = []
         self.shared_fallback = None
+        self.shared_rule_selection = None
         install_shared_methods(self.registry)
         recipe_catalog = suggestion_catalog(self.registry)
         # Outputs of this very plan become registry resources. They must not
@@ -121,6 +123,7 @@ class Planner:
         folder.mkdir(parents=True, exist_ok=True)
         cached = folder / "plan.json"
         fallback_path = folder / "fallback.json"
+        selection_path = folder / "rule_selection.json"
         plan = preparation = None
         raw_intent = None
 
@@ -137,6 +140,8 @@ class Planner:
             raw_plan = json.loads(cached.read_text(encoding="utf-8"))
             if fallback_path.exists():
                 self.shared_fallback = json.loads(fallback_path.read_text(encoding="utf-8"))
+            if selection_path.exists():
+                self.shared_rule_selection = json.loads(selection_path.read_text(encoding="utf-8"))
         else:
             source = "model_proposal"
             payload = {"tables": [asdict(t) for t in bundle.tables],
@@ -163,12 +168,16 @@ class Planner:
                               and self.policy.allow_model_defaults and self.extension_coordinator is None)
             hard_requirements = self._payload(bundle, bundle.tables[0]).get("hard_requirements", []) if allow_defaults and bundle.tables else []
 
+            effective_intent = None
+
             def evaluate(intent, substitutions):
+                nonlocal effective_intent
                 compiled = compile_intent(bundle, intent, self.registry, self.population_hints, self.policy,
                                           relation_paths, schema=response_schema)
                 prepared, trace = prepare(compiled)
                 if allow_defaults:
                     self._preview_shared(bundle, prepared, substitutions)
+                effective_intent = intent
                 return compiled, prepared, trace
 
             for attempt in range(self.policy.repair_budget + 1):
@@ -191,16 +200,41 @@ class Planner:
                         raw_plan = raw_intent
                         plan, preparation = prepare(raw_plan)
                     else:
+                        ranked, alternatives, backups, selection = raw_intent, {}, {}, None
+                        if "preferred_rules" in raw_intent:
+                            from .intent_fallback import rank_intent
+                            ranked, alternatives, backups, selection = rank_intent(raw_intent, response_schema)
                         try:
-                            raw_plan, plan, preparation = evaluate(raw_intent, {})
+                            raw_plan, plan, preparation = evaluate(ranked, {})
                         except (ValueError, TypeError, ArithmeticError) as exc:
                             if not allow_defaults or "version" in raw_intent:
                                 raise
                             from .intent_fallback import recover_intent
                             (raw_plan, plan, preparation), self.shared_fallback = recover_intent(
-                                bundle, raw_intent, self.population_hints, self.policy, response_schema,
-                                evaluate, hard_requirements, exc)
+                                bundle, ranked, self.population_hints, self.policy, response_schema,
+                                evaluate, hard_requirements, exc, alternatives=alternatives, model_backups=backups)
                             atomic_json(folder / f"fallback-{attempt}.json", self.shared_fallback)
+                        if selection is not None:
+                            effective = effective_intent["columns"]
+                            defaulted = (self.shared_fallback or {}).get("defaulted_columns", {})
+                            original = raw_intent.get("columns")
+                            original = original if isinstance(original, dict) else {}
+                            selection["targets"] = {}
+                            for target in selection["proposed_targets"]:
+                                law = effective.get(target)
+                                if target in defaulted:
+                                    selected = "policy_default"
+                                elif law is None:
+                                    selected = "no_column_law"
+                                elif law == backups.get(target):
+                                    selected = "model_backup"
+                                elif law == original.get(target):
+                                    selected = "original_column_rule"
+                                else:
+                                    selected = "preferred_rule"
+                                selection["targets"][target] = {"selected": selected, "law": law}
+                            self.shared_rule_selection = selection
+                            atomic_json(folder / f"rule-selection-{attempt}.json", selection)
                     atomic_json(folder / f"compiled-intent-{attempt}.json", raw_plan)
                     break
                 except (ValueError, TypeError) as exc:
@@ -241,6 +275,8 @@ class Planner:
         self._shared_bundle_key = bundle_key
         if self.shared_fallback is not None:
             atomic_json(fallback_path, self.shared_fallback)
+        if self.shared_rule_selection is not None:
+            atomic_json(selection_path, self.shared_rule_selection)
         atomic_json(cached, raw_plan)
         intent_path = self.output_dir / "shared_intent.json"
         if raw_intent is not None or source != "cached_plan" or not intent_path.exists():
@@ -257,7 +293,8 @@ class Planner:
             "provider_metadata": self.shared_provider_metadata,
             "user_required_value_overlaps": self.population_hints.get("required_value_overlaps", []),
             "resource_versions": [[r.id, r.version] for r in self.registry.data.vocabularies],
-            **({"model_fallback": self.shared_fallback} if self.shared_fallback is not None else {})})
+            **({"model_fallback": self.shared_fallback} if self.shared_fallback is not None else {}),
+            **({"rule_selection": self.shared_rule_selection} if self.shared_rule_selection is not None else {})})
         atomic_json(self.output_dir / "resource_catalog.json", [asdict(r) for r in self.registry.data.vocabularies])
         from .vocabularies import finite_records
         used_resources = {(a.resource_id, a.resource_version) for a in plan.assignments}
