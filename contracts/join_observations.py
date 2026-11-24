@@ -79,12 +79,18 @@ def _key_alignment(db, pair, store, columns, predicate):
                 if key is not None and value is not None:
                     db.execute("INSERT INTO aligned_values VALUES (?,?,?,1) ON CONFLICT(side,key,value) DO UPDATE SET n=n+1", (side, key, value))
     intended = db.execute("SELECT COALESCE(SUM(s.n*t.n),0) FROM aligned_values s JOIN aligned_values t ON s.key=t.key WHERE s.side='source' AND t.side='target'").fetchone()[0]
-    recovered = None
+    recovered = visible_differences = None
     if predicate["status"] == "measured":
-        recovered = db.execute("SELECT COALESCE(SUM(s.n*t.n),0) FROM aligned_values s JOIN aligned_values t ON s.key=t.key JOIN predicate_values p ON p.s=s.value AND p.t=t.value WHERE s.side='source' AND t.side='target'").fetchone()[0]
+        recovered, visible_differences = db.execute("""
+            SELECT COALESCE(SUM(s.n*t.n),0), COALESCE(SUM(CASE WHEN s.value<>t.value THEN s.n*t.n END),0)
+            FROM aligned_values s JOIN aligned_values t ON s.key=t.key
+            JOIN predicate_values p ON p.s=s.value AND p.t=t.value
+            WHERE s.side='source' AND t.side='target'
+            """).fetchone()
     return {"status": "measured" if recovered is not None else "visible_predicate_not_measured",
         "basis": "explicit_equal_determinant_keys", "intended_row_pairs": intended,
         "recovered_row_pairs": recovered, "missed_row_pairs": intended - recovered if recovered is not None else None,
+        "visible_different_recovered_row_pairs": visible_differences,
         "extra_value_matches": predicate["multiset_join_rows"] - recovered if recovered is not None else None,
         "entity_identity": "not_inferred_from_name_equality"}
 

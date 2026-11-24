@@ -12,8 +12,8 @@ class HumanReviewRequired(ValueError):
 def reconcile(bundle, plan):
     """Assignments are provisional in v4; explicit decisions own their outputs."""
     if plan.version != "4":
-        if plan.decisions or plan.column_reviews or plan.representations or plan.correspondences:
-            raise ValueError("Dataset decisions/reviews/representations require SharedPlan version 4")
+        if plan.decisions or plan.column_reviews or plan.representations or plan.correspondences or plan.value_domains:
+            raise ValueError("Dataset decisions, domains and representations require SharedPlan version 4")
         return plan
     from .shared_planning import handles
     if plan.unresolved:
@@ -56,6 +56,16 @@ def reconcile(bundle, plan):
     for target, representation in plan.representations.items():
         if target not in eligible:
             raise ValueError("Representation target must be a supplied nonstructural column: " + target)
+    if plan.value_domains:
+        from jsonschema import Draft202012Validator
+        from .shared_models import value_domain_schema
+        for target, domain in plan.value_domains.items():
+            if target not in eligible or attrs[target][1].entity_path:
+                raise ValueError("Value domain target must own its canonical column: " + target)
+            schema = value_domain_schema(attrs[target][1].dtype)
+            error = next(Draft202012Validator(schema).iter_errors(domain), None)
+            if error:
+                raise ValueError(f"Invalid value domain for {target}: {error.message}")
     for resource in plan.resources:
         if set(resource.field_intents) - set(resource.fields) or set(resource.units) - set(resource.fields):
             raise ValueError("Resource intent/unit metadata references an unknown field: " + resource.id)
@@ -73,6 +83,7 @@ def coverage(bundle, plan):
     return {"version": "1", "status": "covered_by_declared_laws" if plan.version == "4" else "legacy_not_reviewed",
             "reviewed_columns": len(plan.column_reviews),
             "nonstructural_columns": sum(not c.primary_key and not c.foreign_table for _, c in attrs.values()),
+            "value_domains": plan.value_domains,
             "decisions": [asdict(d) for d in plan.decisions], "column_reviews": [asdict(r) for r in plan.column_reviews],
             "semantic_completeness": "not_proven; review covers declared decisions and supplied columns",
             "empirical_realism": "not_established"}
@@ -90,6 +101,7 @@ def relationship_inventory(bundle, plan, *, requirements=None):
         views = [plan.representations.get(rel.source), plan.representations.get(rel.target) or rel.rendering]
         kinds = {view.kind for view in views if view is not None}
         predicate = "unit_conversion" if "unit" in kinds else (
+            "registered_transformation" if "method" in kinds else
             "case_normalized_equality" if "case" in kinds else
             "mapped_equality" if "mapping" in kinds else "equality")
         result.append({"id": rel.id, "kind": "shared_entity" if rel.kind == "keyed_reuse" else "value_overlap",

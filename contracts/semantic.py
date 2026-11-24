@@ -689,18 +689,43 @@ def compile_semantic(payload, plan, model):
                 raise SemanticError("invalid_determinant_sampling", "Specify determinants and a typed resource sampler", h)
         elif d.kind not in ("independent", "method"):
             raise SemanticError("unsupported_law", d.kind, h)
-        # Hard bounds combine constructively with the selected generator support.
+        # Canonical domains constrain the selected law. Keep trusted facts authoritative.
+        domain = shared.value_domains.get(h, {}) if shared else {}
+        trusted_constraints = set(enforced)
+        proposed_constraints = dict(d.constraints)
+        for name, value in domain.items():
+            if name in proposed_constraints and proposed_constraints[name] != value:
+                raise SemanticError("domain_conflict", name, h)
+            proposed_constraints[name] = value
+        for name, value in proposed_constraints.items():
+            if name in enforced and enforced[name].value != value:
+                raise SemanticError("hard_requirement_conflict", name, h)
+            if name not in enforced:
+                enforced[name] = Parameter(value, Evidence("llm_proposed", model, d.rationale))
+
+        # Bounds combine constructively with the selected generator support.
         from .temporal import bound_value
         for name, p in enforced.items():
-            if name in d.constraints and d.constraints[name] != p.value:
-                raise SemanticError("hard_requirement_conflict", name, h)
-            if name in ("min", "max") and method in ("sample_integer", "sample_decimal", "sample_normal", "sample_lognormal", "sample_date", "sample_datetime", "sample_conditional_date"):
+            if (name in ("min", "max") and (name in domain or name in trusted_constraints)
+                    and method in ("sample_integer", "sample_decimal", "sample_normal", "sample_lognormal",
+                                   "sample_date", "sample_datetime", "sample_conditional_date")):
                 param = {"min": "start", "max": "end"}[name] if column.dtype in ("date", "datetime") else name
                 if param not in params or (bound_value(column.dtype, params[param]) < bound_value(column.dtype, p.value) if name == "min" else bound_value(column.dtype, params[param]) > bound_value(column.dtype, p.value)):
                     params[param] = p.value
-        for name, value in d.constraints.items():
-            if name not in enforced:
-                enforced[name] = Parameter(value, Evidence("llm_proposed", model, d.rationale))
+        if "enum" in domain:
+            allowed = domain["enum"]
+            if (method == "sample_categorical" and {"values", "weights"} <= params.keys()
+                    and len(params["values"]) == len(params["weights"])):
+                support = [(v, w) for v, w in zip(params["values"], params["weights"]) if v in allowed]
+                if not any(weight > 0 for _, weight in support):
+                    raise SemanticError("domain_conflict", "Categorical generator has no support in the value domain", h)
+                params["values"] = [v for v, _ in support]
+                params["weights"] = [w for _, w in support]
+            elif method == "sample_boolean" and len(allowed) == 1 and "probability_true" in params:
+                probability = int(allowed[0])
+                if params["probability_true"] == 1 - probability:
+                    raise SemanticError("domain_conflict", "Boolean generator has no support in the value domain", h)
+                params["probability_true"] = probability
         if any(r["kind"] == "date_after" for r in rules) and params.get("min_days", 0) < 0:
             raise SemanticError("hard_requirement_conflict", "Chronology requires nonnegative lag", h)
         canonical_unit = enforced.get("unit").value if "unit" in enforced else d.canonical_unit
@@ -874,7 +899,7 @@ def compile_semantic(payload, plan, model):
     proposal.planning = {k: v for k, v in record.items() if k != "decisions"}
     if shared is not None:
         from .shared_planning import attach_shared
-        attach_shared(proposal, _bundle_for_shared(payload), shared)
+        attach_shared(proposal, _bundle_for_shared(payload), shared, fixed=related | fixed)
     proposal.planning.update(semantic_plan=asdict(plan),
         semantic_plan_sha256=hashlib.sha256(to_json(plan).encode()).hexdigest(), model=model)
     if correspondence_candidates:

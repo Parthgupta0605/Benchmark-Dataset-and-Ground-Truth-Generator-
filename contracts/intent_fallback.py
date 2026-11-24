@@ -190,20 +190,33 @@ def recover_intent(bundle, raw, hints, policy, schema, evaluate, hard_requiremen
     for item in raw.get("unresolved", []) if isinstance(raw.get("unresolved"), list) else ():
         if isinstance(item, str):
             omissions.append({"section": "unresolved", "reason": item})
-    for section in ("representations", "assumptions"):
-        if section in raw and validator.evolve(schema=schema["properties"][section]).is_valid(raw[section]):
-            intent[section] = raw[section]
+    for section in ("value_domains", "representations"):
+        entries = raw.get(section, {})
+        if not isinstance(entries, dict):
+            omissions.append({"section": section, "item": entries, "reason": "expected a map keyed by column"})
+            continue
+        entry_slots = schema["properties"][section]["properties"]
+        for target, entry in entries.items():
+            if target in entry_slots and validator.evolve(schema=entry_slots[target]).is_valid(entry):
+                intent.setdefault(section, {})[target] = entry
+            else:
+                omissions.append({"section": section, "target": target, "item": entry,
+                                  "reason": "invalid or unsupported typed item"})
+    if "assumptions" in raw and validator.evolve(schema=schema["properties"]["assumptions"]).is_valid(raw["assumptions"]):
+        intent["assumptions"] = raw["assumptions"]
 
     def test(candidate):
         candidate = deepcopy(candidate)
-        covered = {endpoint for rel in candidate["relationships"] if rel["kind"] == "keyed_reuse"
+        covered = {endpoint for rel in candidate["relationships"] if rel["kind"] == "keyed_reuse" or rel.get("vocabulary")
                    for endpoint in (rel["source"], rel["target"])}
         substitutions = {target: replacements.get(target, "model rule cannot be compiled with retained rules")
                          for target in defaults if target not in candidate["columns"] and target not in covered}
         for target in substitutions:
             column, rows, facts = defaults[target]
-            candidate["columns"][target] = default_law(column, rows, policy, facts)
+            domain = candidate.get("value_domains", {}).get(target, {})
+            candidate["columns"][target] = default_law(column, rows, policy, {**domain, **facts})
         used = {law["resource_id"] for law in candidate["columns"].values() if law["kind"] == "vocabulary"}
+        used.update(rel["vocabulary"]["resource_id"] for rel in candidate["relationships"] if rel.get("vocabulary"))
         candidate["resources"] = [item for item in candidate["resources"] if item["id"] in used]
         return evaluate(candidate, substitutions), substitutions
 
@@ -211,7 +224,7 @@ def recover_intent(bundle, raw, hints, policy, schema, evaluate, hard_requiremen
     columns = intent["columns"]
     for rel in intent["relationships"][:]:
         pair = rel["source"], rel["target"]
-        if rel["kind"] != "value_overlap" or pair in required_pairs or pair[::-1] in required_pairs:
+        if rel["kind"] != "value_overlap" or rel.get("vocabulary") or pair in required_pairs or pair[::-1] in required_pairs:
             continue
         laws = [columns.get(endpoint, {}) for endpoint in pair]
         if any(law.get("kind") != "vocabulary" for law in laws):
@@ -230,7 +243,7 @@ def recover_intent(bundle, raw, hints, policy, schema, evaluate, hard_requiremen
         def admit(section, item):
             nonlocal baseline, result, substitutions
             trial = deepcopy(baseline)
-            if section in ("columns", "representations"):
+            if section in ("columns", "value_domains", "representations"):
                 trial.setdefault(section, {}).update(item)
             else:
                 trial.setdefault(section, []).extend(item)
@@ -267,8 +280,9 @@ def recover_intent(bundle, raw, hints, policy, schema, evaluate, hard_requiremen
         for section in ("correspondences", "assumptions"):
             for item in intent.get(section, []):
                 admit(section, [item])
-        for target, rendering in intent.get("representations", {}).items():
-            admit("representations", {target: rendering})
+        for section in ("value_domains", "representations"):
+            for target, item in intent.get(section, {}).items():
+                admit(section, {target: item})
         result, substitutions = test(baseline)
     retained_resources = {item["id"] for item in result[0]["resources"]}
     omissions.extend({"section": "resources", "resource_id": resource["id"], "reason": "no retained bindings"}

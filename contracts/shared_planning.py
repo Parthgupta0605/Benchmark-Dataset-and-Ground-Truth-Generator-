@@ -228,7 +228,7 @@ def validate_shared(bundle, plan, registry, *, population_hints=None, policy=Non
         if rel.evidence.origin != "llm_proposed" and not (
                 rel.kind == "value_overlap" and rel.evidence.origin == "schema_explicit"):
             raise ValueError("Shared relationships are explicit model hypotheses, not source entailments")
-        if rel.rendering and rel.rendering.kind != "unit" and tc.dtype != "string":
+        if rel.rendering and rel.rendering.kind in ("case", "mapping") and tc.dtype != "string":
             raise ValueError("This rendering interface requires string columns")
         if rel.rendering and rel.rendering.kind == "unit" and tc.dtype not in ("integer", "decimal"):
             raise ValueError("Unit rendering requires numeric columns")
@@ -365,7 +365,12 @@ def shared_inputs(bundle, plan, groups=None):
 
 
 def shared_rendering(rendering, evidence, *, canonical_unit=None, dtype="string"):
-    if rendering is None or rendering.kind == "identity":
+    if rendering is None:
+        return None
+    if rendering.case_options and (rendering.kind != "case" or rendering.case is not None
+            or rendering.scope != "column" or len(set(rendering.case_options)) != len(rendering.case_options)):
+        raise ValueError("case_options requires a column-scoped case view with distinct styles and no fixed case")
+    if rendering.kind == "identity":
         return None
     if rendering.kind == "unit":
         from .semantic import _rendering
@@ -374,23 +379,30 @@ def shared_rendering(rendering, evidence, *, canonical_unit=None, dtype="string"
         return _rendering(RenderingDecision("unit", output_unit=rendering.output_unit,
             scope=rendering.scope, scale=rendering.scale, rounding=rendering.rounding),
             SimpleNamespace(canonical_unit=canonical_unit, dtype=dtype), evidence)
-    if dtype != "string":
+    if rendering.kind == "method":
+        if not rendering.method_id:
+            raise ValueError("Method rendering requires a method ID")
+        variants = [Variation("method_" + rendering.method_id, "method", evidence,
+            method=ContractRef(rendering.method_id, rendering.method_version),
+            parameters={k: Parameter(v, evidence) for k, v in rendering.parameters.items()})]
+    elif dtype != "string":
         raise ValueError("Case/mapping rendering requires string columns")
-    if rendering.kind == "mapping":
-        variant = Variation("mapping", "mapping", evidence, mapping={to_json(k): v for k, v in rendering.mapping.items()})
+    elif rendering.kind == "mapping":
+        variants = [Variation("mapping", "mapping", evidence, mapping={to_json(k): v for k, v in rendering.mapping.items()})]
     else:
-        variant = Variation("case_" + rendering.case, "method", evidence, method=ContractRef("render_case", "1"),
-            parameters={"case": Parameter(rendering.case, evidence)})
-    variants = [variant]
+        styles = sorted(rendering.case_options) or [rendering.case or "upper"]
+        variants = [Variation("case_" + style, "method", evidence, method=ContractRef("render_case", "1"),
+            parameters={"case": Parameter(style, evidence)}) for style in styles]
     if rendering.include_identity:
         variants.insert(0, Variation("canonical", "identity", evidence))
     return OccurrenceRepresentation(variants, rendering.scope)
 
 
-def attach_shared(proposal, bundle, plan):
+def attach_shared(proposal, bundle, plan, fixed=None):
     attrs = handles(bundle)
     byid = {b.column_id: b for b in proposal.bindings}
     definitions = {d.id: d for d in proposal.definitions}
+    canonical_definitions = {**(fixed or {}), **definitions}
     columns = {c.id: c for _, c in attrs.values()}
     from .generation_groups import generation_groups
     groups = generation_groups(bundle, plan)
@@ -413,7 +425,7 @@ def attach_shared(proposal, bundle, plan):
         if attrs[target][0].id == proposal.table_id:
             column = attrs[target][1]
             binding = byid[column.id]
-            definition = definitions.get(binding.contract.id)
+            definition = canonical_definitions.get(binding.contract.id)
             assignment = assignments.get(target)
             canonical_unit = definition.canonical_unit if definition else (
                 resources[assignment.resource_id, assignment.resource_version].units.get(assignment.field) if assignment else None)

@@ -74,14 +74,18 @@ class ResourceAssignment:
 
 @dataclass
 class SharedRendering:
-    kind: Literal["identity", "mapping", "case", "unit"] = "identity"
+    kind: Literal["identity", "mapping", "case", "unit", "method"] = "identity"
     mapping: dict[str, str] = field(default_factory=dict)
-    case: Literal["upper", "lower", "title"] = "upper"
+    case: Literal["upper", "lower", "title"] | None = None
     include_identity: bool = False
     scope: Literal["column", "row"] = "column"
     output_unit: str | None = None
     scale: int = 2
     rounding: Literal["half_even", "half_up"] = "half_even"
+    method_id: str | None = None
+    method_version: str = "1"
+    parameters: dict[str, Any] = field(default_factory=dict)
+    case_options: list[Literal["upper", "lower", "title"]] = field(default_factory=list)
 
 
 @dataclass
@@ -129,6 +133,72 @@ class SharedPlan:
     correspondences: list[CorrespondenceDecision] = field(default_factory=list)
     representations: dict[str, SharedRendering] = field(default_factory=dict)
     column_reviews: list[ColumnReview] = field(default_factory=list)
+    value_domains: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+
+def value_domain_schema(dtype):
+    """Canonical value constraints, independent of the selection law."""
+    if dtype == "string":
+        properties = {
+            "enum": {"type": "array", "items": {"type": "string"}, "minItems": 1, "uniqueItems": True},
+            "min_length": {"type": "integer", "minimum": 0},
+            "max_length": {"type": "integer", "minimum": 0},
+            "regex": {"type": "string", "maxLength": 256},
+        }
+    elif dtype == "boolean":
+        properties = {"enum": {"type": "array", "items": {"type": "boolean"},
+                               "minItems": 1, "uniqueItems": True}}
+    else:
+        bound = {"type": {"integer": "integer", "decimal": "number"}.get(dtype, "string")}
+        if dtype in ("date", "datetime"):
+            bound["format"] = "date" if dtype == "date" else "date-time"
+        properties = {"min": bound, "max": bound}
+        if dtype in ("integer", "decimal"):
+            properties["unit"] = {"type": "string", "minLength": 1}
+    return {"type": "object", "properties": properties, "minProperties": 1, "additionalProperties": False}
+
+
+def representation_methods(registry):
+    """Reviewed same-type scalar methods available for an occurrence view."""
+    return [method.spec for method in registry.data.methods
+            if method.state == "accepted" and not method.spec.resources
+            and len(method.spec.inputs) == 1 and "value" in method.spec.inputs
+            and method.spec.inputs == method.spec.outputs]
+
+
+def representation_schema(dtype, methods):
+    def branch(kind, required=None, **properties):
+        return {"type": "object", "additionalProperties": False, "required": ["kind", *(required or [])],
+                "properties": {"kind": {"const": kind}, "scope": {"enum": ["column", "row"]},
+                               "include_identity": {"type": "boolean"}, **properties}}
+
+    choices = [branch("identity")]
+    if dtype == "string":
+        case_method = next((method for method in methods if (method.id, method.version) == ("render_case", "1")), None)
+        if case_method:
+            styles = case_method.parameter_schema["properties"]["case"]
+            choices.extend([
+                branch("case", ["case"], case=styles),
+                branch("case", ["case_options"], scope={"const": "column"}, case_options={
+                    "type": "array", "items": styles, "minItems": 1, "uniqueItems": True}),
+            ])
+        choices.append(branch("mapping", ["mapping"], mapping={"type": "object", "minProperties": 1,
+                                                               "additionalProperties": {"type": "string"}}))
+    if dtype in ("integer", "decimal"):
+        from .unit_rules import ALIASES, UNITS
+        choices.append(branch("unit", ["output_unit"],
+            output_unit={"enum": sorted(set(UNITS) | set(ALIASES))},
+            scope={"const": "column"}, scale={"type": "integer", "minimum": 0, "maximum": 8},
+            rounding={"enum": ["half_even", "half_up"]}))
+    for method in methods:
+        if method.outputs != {"value": dtype}:
+            continue
+        required = ["method_id", "method_version"]
+        if method.parameter_schema.get("required"):
+            required.append("parameters")
+        choices.append(branch("method", required, method_id={"const": method.id},
+                              method_version={"const": method.version}, parameters=method.parameter_schema))
+    return {"oneOf": choices}
 
 
 def _decision_format_schema(*, registry=None, bundle=None, relation_paths=None):
@@ -300,6 +370,7 @@ def shared_plan_schema(*, semantic_only=False, registry=None, version="4", bundl
                 else:
                     schema["properties"][name]["maxItems"] = 0
             semantic["required"].remove("field_intents")
+            schema["properties"]["value_domains"]["maxProperties"] = 0
         else:
             schema["properties"]["decisions"]["items"] = _decision_format_schema(
                 registry=registry, bundle=bundle, relation_paths=relation_paths)
@@ -352,7 +423,7 @@ def shared_plan_schema(*, semantic_only=False, registry=None, version="4", bundl
         relationship_list["items"] = {"oneOf": [overlap, keyed_reuse]}
         schema["properties"]["resources"]["items"] = semantic
         schema["properties"]["version"] = {"enum": [version]}
-        schema["required"] = list(schema["properties"])
+        schema["required"] = [name for name in schema["properties"] if name != "value_domains"]
         if version == "3":
             schema["required"] = [name for name in schema["required"] if name not in (
                 "decisions", "correspondences", "representations", "column_reviews")]
@@ -386,5 +457,5 @@ def shared_plan_schema(*, semantic_only=False, registry=None, version="4", bundl
             branch["properties"]["dependencies"]["maxProperties"] = 0
         alternatives.append(branch)
     schema["properties"]["resources"]["items"] = {"anyOf": [semantic, *alternatives]}
-    schema["required"] = list(schema["properties"])
+    schema["required"] = [name for name in schema["properties"] if name != "value_domains"]
     return schema

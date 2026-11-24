@@ -84,6 +84,155 @@ def test_model_chooses_overlap_target_and_vocabulary_generator(tmp_path):
     assert len(left & right) / len(left | right) == 0.5
 
 
+def test_relationship_bindings_preserve_keyed_views_through_fallback(tmp_path):
+    data = bundle(["key", "label", "mass", "note"])
+    for table in data.tables:
+        next(column for column in table.columns if column.name == "mass").dtype = "decimal"
+    intent = {
+        "resources": [
+            {"id": "keys", "fields": {"key": "string"}, "rationale": "Finite logical key domain",
+             "examples_complete": True, "examples": [{"key": key} for key in "ABCD"]},
+            {"id": "labels", "fields": {"label": "string"}, "rationale": "Composable descriptions",
+             "domain": "open", "estimated_size": 9,
+             "generators": {"label": {"method_id": "compose_tokens", "parameters": {
+                 "components": {"first": ["Amber", "Cedar", "Indigo"], "last": ["East", "North", "West"]},
+                 "template": "{first} {last}"}}}},
+            {"id": "masses", "fields": {"mass": "decimal"}, "units": {"mass": "g"},
+             "rationale": "Single canonical mass per logical key", "domain": "open", "estimated_size": 4,
+             "generators": {"mass": {"method_id": "sample_decimal", "parameters": {"min": 300, "max": 800, "scale": 2}}}},
+        ],
+        "columns": {
+            f"{table}.{field}": {"kind": "independent", "method_id": method, "parameters": parameters, "rationale": "Backup"}
+            for table in ("Alpha", "Beta") for field, method, parameters in (
+                ("key", "synthetic_name", {"prefix": "Key"}), ("label", "synthetic_name", {"prefix": "Label"}),
+                ("mass", "sample_decimal", {"min": 0, "max": 1, "scale": 2}),
+                ("note", "synthetic_name", {"prefix": "Note"}))
+        },
+        "preferred_rules": {"Beta.note": [
+            {"kind": "copy", "source": {"attribute_ref": "Beta.note"}, "rationale": "Invalid self-copy"}]},
+        "relationships": [
+            {"kind": "value_overlap", "source": "Alpha.key", "target": "Beta.key", "rationale": "Match key coverage",
+             "metric": "jaccard", "target_overlap": 0.25, "tolerance": 0,
+             "vocabulary": {"resource_id": "keys", "field": "key"}},
+            *({"kind": "keyed_reuse", "source": "Alpha." + field, "target": "Beta." + field,
+               "source_key": "Alpha.key", "target_key": "Beta.key", "key_coverage": "overlap",
+               "rationale": "Shared canonical value for equal logical keys",
+               "vocabulary": {"resource_id": resource, "field": field}}
+              for field, resource in (("label", "labels"), ("mass", "masses"))),
+        ],
+        "representations": {"Alpha.label": {"kind": "case", "case_options": ["upper", "title"]},
+                            "Beta.label": {"kind": "case", "case": "lower"},
+                            "Beta.mass": {"kind": "unit", "output_unit": "kg", "scale": 5}},
+        "unresolved": [],
+    }
+    reg = registry(tmp_path)
+    provider = live_response(intent)
+    planner = Planner(reg, provider, tmp_path / "planning", planning_mode="shared",
+                      policy=GenerationPolicy(allow_synthetic_assumptions=True, allow_model_defaults=True, repair_budget=0),
+                      population_hints={"default_rows": 20, "required_value_overlaps": [
+                          {key: intent["relationships"][0][key] for key in
+                           ("source", "target", "metric", "target_overlap", "tolerance")}]})
+    results = planner.plan_bundle(data)
+    assert len(provider.requests) == 1
+    request = provider.requests[0]
+    operations = request.payload["representation_catalog"]["operations"]
+    assert operations["case"]["case_options_scope"] == "column"
+    assert operations["case"]["predicate"] == "declared_case_normalization"
+    assert operations["unit"]["predicate"] == "affine_tolerance"
+    assert "jaccard" in request.payload["relationship_catalog"]["value_overlap"]["parameters"]["metric"]["enum"]
+    from jsonschema import Draft202012Validator
+    views = request.response_schema["properties"]["representations"]
+    validate_views = Draft202012Validator(request.response_schema).evolve(schema=views).is_valid
+    for invalid in ({"case": "lower"}, {"case_options": ["upper", "upper"]},
+                    {"case_options": ["unsupported"]}, {"scope": "row"}, {"case_options": []}):
+        assert not validate_views({"Alpha.label": {"kind": "case", "case_options": ["upper"], **invalid}})
+    assert planner.shared_fallback["defaulted_columns"] == {}
+    assert not any(item["section"] in {"resources", "relationships"} for item in planner.shared_fallback["omitted_model_items"])
+    assert planner.shared_rule_selection["targets"]["Beta.label"]["selected"] == "relationship_vocabulary"
+    assert planner.shared_rule_selection["targets"]["Beta.note"]["selected"] == "model_backup"
+    resource = next(resource for resource in planner.shared_plan.resources if resource.id == "labels")
+    assert resource.field_intents == {"label": "composition"}
+    assert not resource.generator.materialize
+    paths = [tmp_path / name for name in ("population", "replay")]
+    for chunk_size, path in zip((3, 11), paths):
+        populate(data, results, reg, path, row_count=20, chunk_size=chunk_size)
+    assert (paths[0] / "rows.json").read_bytes() == (paths[1] / "rows.json").read_bytes()
+    manifests = [json.loads((path / "manifest.json").read_text())["variations"] for path in paths]
+    assert manifests[0] == manifests[1]
+    chosen = manifests[0]["Alpha.label"]["selected"]
+    assert chosen in {"case_upper", "case_title"}
+    assert set(manifests[0]["Alpha.label"]["allowed"]) == {"case_upper", "case_title"}
+    rows = json.loads((paths[0] / "rows.json").read_text(), parse_float=Decimal)
+    indexed = {}
+    for table, records in rows.items():
+        indexed[table] = {}
+        for row in records:
+            pair = row["label"].lower(), Decimal(str(row["mass"])) * (1000 if table == "Beta" else 1)
+            assert indexed[table].setdefault(row["key"], pair) == pair
+        assert len(indexed[table]) < len(records)
+    left, right = (set(indexed[table]) for table in ("Alpha", "Beta"))
+    assert len(left & right) / len(left | right) == 0.25
+    assert all(indexed["Alpha"][key] == indexed["Beta"][key] for key in left & right)
+    assert all(row["label"] == row["label"].lower() for row in rows["Beta"])
+    style = chosen.removeprefix("case_")
+    assert all(row["label"] == getattr(row["label"], style)() for row in rows["Alpha"])
+    truth = json.loads((paths[0] / "private/ground_truth.json").read_text())
+    assert {pair["join_type"] for pair in truth["pairs"]} >= {"unit_conversion", "case_normalization"}
+    pair = next(pair for pair in truth["pairs"] if pair["source"]["column_ids"] == ["Alpha.label"])
+    assert pair["kind"] == "analytical"
+    assert pair["representations"]["source"]["selected"] == chosen
+    assert pair["predicate"]["kind"] == "declared_case_normalization"
+    case_matches = [(a, b) for a in rows["Alpha"] for b in rows["Beta"] if a["label"].casefold() == b["label"].casefold()]
+    alignment = pair["observations"]["key_alignment"]
+    assert alignment["missed_row_pairs"] == 0
+    visible_differences = sum(a["key"] == b["key"] and a["label"] != b["label"] for a, b in case_matches)
+    assert alignment["visible_different_recovered_row_pairs"] == visible_differences > 0
+    assert alignment["extra_value_matches"] == sum(a["key"] != b["key"] for a, b in case_matches)
+
+    forced_style = "case_title" if chosen == "case_upper" else "case_upper"
+    forced = tmp_path / "forced_style"
+    populate(data, results, reg, forced, row_count=20, scenario={"variations": {"Alpha.label": forced_style}})
+    picked = json.loads((forced / "manifest.json").read_text())["variations"]["Alpha.label"]["selected"]
+    assert picked == forced_style
+    forced_rows = json.loads((forced / "rows.json").read_text(), parse_float=Decimal)
+    assert forced_rows["Beta"] == rows["Beta"]
+    assert forced_rows["Alpha"] == [
+        dict(row, label=getattr(row["label"], forced_style.removeprefix("case_"))()) for row in rows["Alpha"]
+    ]
+
+
+def test_closed_weighted_joint_records_preserve_a_weak_association(tmp_path):
+    data = bundle(["material", "finish"])
+    records = [
+        {"material": "glass", "finish": "clear"},
+        {"material": "glass", "finish": "frosted"},
+        {"material": "wood", "finish": "matte"},
+        {"material": "wood", "finish": "glossy"},
+    ]
+    intent = {
+        "resources": [{"id": "compatible_finishes", "fields": {"material": "string", "finish": "string"},
+                       "domain": "closed", "examples": records, "estimated_size": 12,
+                       "rationale": "A supplied subset of compatible choices"}],
+        "columns": {f"{table}.{field}": {"kind": "vocabulary", "resource_id": "compatible_finishes",
+                                       "field": field, "weights": [8, 2, 4, 0], "rationale": "Sample one joint record"}
+                    for table in ("Alpha", "Beta") for field in ("material", "finish")},
+        "relationships": [],
+        "unresolved": [],
+    }
+    reg = registry(tmp_path)
+    planner = Planner(reg, live_response(intent), tmp_path / "planning", planning_mode="shared")
+    results = planner.plan_bundle(data)
+    populate(data, results, reg, tmp_path / "population", row_count=100)
+    rows = json.loads((tmp_path / "population/rows.json").read_text())
+    allowed = {(row["material"], row["finish"]) for row in records[:3]}
+    for table in rows:
+        observed = [(row["material"], row["finish"]) for row in rows[table]]
+        assert set(observed) == allowed
+        assert observed.count(("glass", "clear")) > observed.count(("glass", "frosted"))
+    truth = json.loads((tmp_path / "population/private/ground_truth.json").read_text())
+    assert not truth["pairs"] and not truth["accepted_value_dependencies"]
+
+
 def test_identifier_and_quantity_stay_generators_while_label_depends_on_code(tmp_path):
     data = bundle(["code", "label", "quantity", "label_copy", "optional_label"])
     for table in data.tables:
@@ -351,3 +500,93 @@ def test_ranked_rules_use_exact_then_conditional_then_model_backup(tmp_path):
     rows = json.loads((tmp_path / "population/rows.json").read_text())["Alpha"]
     assert all(row["exact"] == "2023-01-01" and row["conditional"] == "2023-01-02"
                and row["backup"] == "2023-02-01" for row in rows)
+
+
+def test_typed_domains_constrain_canonical_values_before_rendering(tmp_path):
+    data = bundle([])
+    fields = [
+        ("mass", "decimal", "sample_decimal", {"min": 0, "max": 2000, "scale": 2}),
+        ("count", "integer", "sample_integer", {"min": 0, "max": 20}),
+        ("day", "date", "sample_date", {"start": "2023-01-01", "end": "2023-01-31"}),
+        ("approved", "boolean", "sample_boolean", {"probability_true": 0.5}),
+        ("label", "string", "sample_categorical", {"values": ["Blue", "Red"], "weights": [1, 1]}),
+        ("calculated", "decimal", "sample_decimal", {"min": 0, "max": 10, "scale": 2}),
+    ]
+    data.tables[0].columns.extend(InputColumn("Alpha." + name, name, dtype, Identity("urn:Alpha", "urn:" + name))
+                                  for name, dtype, _, _ in fields)
+    intent = {
+        "resources": [], "relationships": [], "unresolved": [],
+        "columns": {"Alpha." + name: {"kind": "independent", "method_id": method, "parameters": params,
+                                     "rationale": "Synthetic input."} for name, _, method, params in fields},
+        "value_domains": {"Alpha.mass": {"min": 1500, "max": 1500, "unit": "g"},
+                          "Alpha.count": {"min": 2, "max": 4},
+                          "Alpha.day": {"min": "2023-01-12", "max": "2023-01-12"},
+                          "Alpha.approved": {"enum": [True]}, "Alpha.label": {"enum": ["Blue"]}},
+        "preferred_rules": {"Alpha.calculated": [{
+            "kind": "formula", "sources": [{"attribute_ref": "Alpha.mass"}],
+            "expression": {"op": "multiply", "args": [{"column": "Alpha.mass"}, {"literal": 2}]},
+            "rationale": "Consume the canonical measurement."}]},
+        "representations": {"Alpha.mass": {"kind": "unit", "output_unit": "kg", "scale": 3},
+                            "Alpha.label": {"kind": "mapping", "mapping": {"Blue": "Bleu"}},
+                            "Alpha.count": {"kind": "case", "case": "upper"}},
+    }
+    reg = registry(tmp_path)
+    planner = Planner(reg, live_response(intent), tmp_path / "planning", planning_mode="shared")
+    results = planner.plan_bundle(data)
+    assert all(result.validation.executable for result in results)
+    assert planner.shared_plan.value_domains == intent["value_domains"]
+    assert set(planner.shared_plan.representations) == {"Alpha.mass", "Alpha.label"}
+    assert any(item.get("target") == "Alpha.count" and item["section"] == "representations"
+               for item in planner.shared_fallback["omitted_model_items"])
+    populate(data, results, reg, tmp_path / "population", row_count=10)
+    rows = json.loads((tmp_path / "population/rows.json").read_text())["Alpha"]
+    assert all(Decimal(row["mass"]) == Decimal("1.5") and Decimal(row["calculated"]) == 3000 for row in rows)
+    assert all(2 <= row["count"] <= 4 and row["day"] == "2023-01-12"
+               and row["approved"] is True and row["label"] == "Bleu" for row in rows)
+
+
+def test_compatible_keyed_copy_and_domain_survive_an_unrelated_structural_conflict(tmp_path):
+    data = bundle(["label"])
+    parent, child = data.tables
+    child.columns.append(InputColumn("Beta.owner", "owner", "integer", parent.columns[0].identity,
+        entity_path=["urn:owner"], foreign_table=parent.id, foreign_column=parent.columns[0].id))
+    vocabulary = {"resource_id": "labels", "field": "text"}
+    intent = {
+        "resources": [{"id": "labels", "fields": {"text": "string"}, "rationale": "Shared synthetic labels.",
+                       "examples_complete": True, "examples": [{"text": "Amber"}, {"text": "Azure"}]}],
+        "columns": {target: {"kind": "independent", "method_id": "synthetic_name",
+                             "parameters": {"prefix": "Backup"}, "rationale": "Backup."}
+                    for target in ("Alpha.label", "Beta.label")},
+        "preferred_rules": {
+            "Alpha.label": [{"kind": "vocabulary", **vocabulary, "rationale": "Sample the owner's label."}],
+            "Beta.label": [{"kind": "copy", "source": {"attribute_ref": "Alpha.label"},
+                            "rationale": "Use the referenced owner's label."}],
+        },
+        "relationships": [
+            {"kind": "keyed_reuse", "source": "Alpha.label", "target": "Beta.label",
+             "source_key": "Alpha.id", "target_key": "Beta.owner", "vocabulary": vocabulary,
+             "rationale": "Align labels by ownership."},
+            {"kind": "keyed_reuse", "source": "Alpha.id", "target": "Beta.owner",
+             "source_key": "Alpha.id", "target_key": "Beta.owner", "vocabulary": vocabulary,
+             "rationale": "Invalid override of structural identifiers."},
+        ],
+        "representations": {"Beta.label": {"kind": "method", "method_id": "render_case",
+                                            "method_version": "1", "parameters": {"case": "upper"}}},
+        "unresolved": [],
+    }
+    reg = registry(tmp_path)
+    planner = Planner(reg, live_response(intent), tmp_path / "planning", planning_mode="shared")
+    results = planner.plan_bundle(data)
+    assert all(result.validation.executable for result in results)
+    assert [r.id for r in planner.shared_plan.resources] == ["labels"]
+    assert [r.target for r in planner.shared_plan.relationships] == ["Beta.label"]
+    selection = planner.shared_rule_selection["targets"]["Beta.label"]
+    assert selection["selected"] == "relationship_keyed_reuse"
+    assert selection["law"]["kind"] == "copy"
+    assert selection["canonical_sampler"]["resource_id"] == "labels"
+    assert any(item["section"] == "relationships" and "structural" in item["reason"]
+               for item in planner.shared_fallback["omitted_model_items"])
+    populate(data, results, reg, tmp_path / "population", row_counts={"Alpha": 3, "Beta": 8})
+    rows = json.loads((tmp_path / "population/rows.json").read_text())
+    labels = {row["id"]: row["label"] for row in rows["Alpha"]}
+    assert all(row["label"] == labels[row["owner"]].upper() for row in rows["Beta"])

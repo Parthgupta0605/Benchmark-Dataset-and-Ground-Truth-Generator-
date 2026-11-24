@@ -84,7 +84,8 @@ class Planner:
         from .llm import LLMRequest
         from .shared_models import SharedPlan, shared_plan_schema
         from .shared_planning import SHARED_PROMPT, validate_shared
-        from .shared_intent import INTENT_PROMPT, INTENT_VERSION, compile_intent, intent_schema, unique_json_object
+        from .shared_intent import (INTENT_PROMPT, INTENT_VERSION, capability_catalog, compile_intent, intent_schema,
+                                    unique_json_object)
         from .registry import install_shared_methods
         from .vocabulary_preparation import prepare_vocabularies, suggestion_catalog, resource_description, PREPARATION_VERSION
         bundle_key = hashlib.sha256(to_json([asdict(bundle), self.population_hints, PREPARATION_VERSION]).encode()).hexdigest()
@@ -114,10 +115,12 @@ class Planner:
         prompt = SHARED_PROMPT if legacy_fixture else INTENT_PROMPT
         response_schema = (shared_plan_schema(semantic_only=True, registry=self.registry, bundle=bundle,
             relation_paths=relation_paths) if legacy_fixture else intent_schema(self.registry, bundle, relation_paths))
+        capabilities = {} if legacy_fixture else capability_catalog(self.registry, response_schema)
         schema_key = hashlib.sha256(to_json({"bundle": asdict(bundle), "policy": asdict(self.policy),
             "prompt": prompt, "schema": response_schema, "population_hints": self.population_hints,
             "intent_compiler": INTENT_VERSION,
             "vocabulary_preparation": PREPARATION_VERSION,
+            "semantic_capabilities": capabilities,
             "generator_catalog": recipe_catalog}).encode()).hexdigest()
         folder = self.output_dir / "shared_planning" / schema_key
         folder.mkdir(parents=True, exist_ok=True)
@@ -158,6 +161,7 @@ class Planner:
                 payload["aggregate_routes"] = [{"source_table": route["from_table"],
                     "output_table": route["to_table"], "group_path": route["fk_handles"]}
                     for route in relation_paths.values() if not route.get("reverse_fk_handles")]
+            payload.update(capabilities)
             payload["column_requirements"] = [{"target": t.name + "." + c.name,
                 "dtype": c.dtype, "canonical_law": "inherited" if c.entity_path else "model_selects"}
                 for t in bundle.tables for c in t.columns if not c.primary_key and not c.foreign_table]
@@ -219,10 +223,21 @@ class Planner:
                             defaulted = (self.shared_fallback or {}).get("defaulted_columns", {})
                             original = raw_intent.get("columns")
                             original = original if isinstance(original, dict) else {}
+                            assignments = {item["target"]: item for item in raw_plan["assignments"]}
+                            bound = {endpoint for rel in raw_plan["relationships"]
+                                     for endpoint in (rel["source"], rel["target"]) if endpoint in assignments}
                             selection["targets"] = {}
-                            for target in selection["proposed_targets"]:
+                            for target in sorted(set(selection["proposed_targets"]) | bound):
                                 law = effective.get(target)
-                                if target in defaulted:
+                                grouped_copy = target in bound and law is not None and law["kind"] == "copy"
+                                if target in bound and (grouped_copy or law is None or law["kind"] == "independent"):
+                                    selected = "relationship_keyed_reuse" if grouped_copy else "relationship_vocabulary"
+                                    assignment = assignments[target]
+                                    resource_law = {"kind": "vocabulary", **{key: assignment[key] for key in
+                                           ("resource_id", "resource_version", "field", "rationale")}}
+                                    if not grouped_copy:
+                                        law = resource_law
+                                elif target in defaulted:
                                     selected = "policy_default"
                                 elif law is None:
                                     selected = "no_column_law"
@@ -233,6 +248,8 @@ class Planner:
                                 else:
                                     selected = "preferred_rule"
                                 selection["targets"][target] = {"selected": selected, "law": law}
+                                if grouped_copy:
+                                    selection["targets"][target]["canonical_sampler"] = resource_law
                             self.shared_rule_selection = selection
                             atomic_json(folder / f"rule-selection-{attempt}.json", selection)
                     atomic_json(folder / f"compiled-intent-{attempt}.json", raw_plan)

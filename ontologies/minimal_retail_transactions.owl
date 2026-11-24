@@ -1,0 +1,147 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rdf:RDF
+  xmlns:owl="http://www.w3.org/2002/07/owl#"
+  xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+  xmlns:rdfs="http://www.w3.org/2000/01/rdf-schema#"
+>
+  <owl:DatatypeProperty rdf:about="https://example.org/btp/retail-transaction-demo/v1#quantity">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-transaction-demo/v1#Sale"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#integer"/>
+    <rdfs:label xml:lang="en">Quantity</rdfs:label>
+    <rdfs:comment xml:lang="en">Positive whole number of units of the referenced product bought in the sale.</rdfs:comment>
+  </owl:DatatypeProperty>
+  <owl:DatatypeProperty rdf:about="https://example.org/btp/retail-transaction-demo/v1#accountHolderName">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-transaction-demo/v1#CustomerAccount"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label xml:lang="en">Account holder name</rdfs:label>
+    <rdfs:comment xml:lang="en">Human-readable display name of the account holder. Different customer accounts can have the same display name.</rdfs:comment>
+  </owl:DatatypeProperty>
+  <owl:DatatypeProperty rdf:about="https://example.org/btp/retail-transaction-demo/v1#saleAmount">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-transaction-demo/v1#Sale"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#decimal"/>
+    <rdfs:label xml:lang="en">Sale amount</rdfs:label>
+    <rdfs:comment xml:lang="en">Monetary charge recorded for the full quantity of products on this sale, in the same currency as the unit price.</rdfs:comment>
+  </owl:DatatypeProperty>
+  <owl:DatatypeProperty rdf:about="https://example.org/btp/retail-transaction-demo/v1#saleAccountHolderName">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-transaction-demo/v1#Sale"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label xml:lang="en">Account holder name</rdfs:label>
+    <rdfs:comment xml:lang="en">Account holder display name recorded on the sale receipt.</rdfs:comment>
+  </owl:DatatypeProperty>
+  <owl:DatatypeProperty rdf:about="https://example.org/btp/retail-transaction-demo/v1#unitPrice">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-transaction-demo/v1#Sale"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#decimal"/>
+    <rdfs:label xml:lang="en">Unit price</rdfs:label>
+    <rdfs:comment xml:lang="en">Monetary price charged per product unit on this sale.</rdfs:comment>
+  </owl:DatatypeProperty>
+  <owl:DatatypeProperty rdf:about="https://example.org/btp/retail-transaction-demo/v1#catalogUnitPrice">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-transaction-demo/v1#Product"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#decimal"/>
+    <rdfs:label xml:lang="en">Catalog unit price</rdfs:label>
+    <rdfs:comment xml:lang="en">Catalog per-unit monetary price for this product, stable during this dataset snapshot.</rdfs:comment>
+  </owl:DatatypeProperty>
+  <owl:Ontology rdf:about="https://example.org/btp/retail-transaction-demo/v1">
+    <rdfs:label xml:lang="en">Minimal Retail Transactions — BTP presentation example</rdfs:label>
+    <rdfs:comment xml:lang="en">Standalone three-class retail transaction ontology. Each sale refers to one account and one product. Account holder display names are not unique account identifiers. The catalog price is stable over this simplified dataset snapshot; discounts, taxes, surcharges, refunds, and price changes are outside scope. This ontology does not assert a multiplication formula, source-to-target attribute-copy rule, case-rendering rule, or join ground truth. Those are separate proposed and verified generation-contract semantics.</rdfs:comment>
+    <owl:versionInfo>1.0 — minimal 3-class ontology for contract and join-ground-truth demonstration</owl:versionInfo>
+  </owl:Ontology>
+  <owl:DatatypeProperty rdf:about="https://example.org/btp/retail-transaction-demo/v1#productName">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-transaction-demo/v1#Product"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label xml:lang="en">Product name</rdfs:label>
+    <rdfs:comment xml:lang="en">Human-readable name of a catalog product.</rdfs:comment>
+  </owl:DatatypeProperty>
+  <owl:ObjectProperty rdf:about="https://example.org/btp/retail-transaction-demo/v1#saleForAccount">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-transaction-demo/v1#Sale"/>
+    <rdfs:range rdf:resource="https://example.org/btp/retail-transaction-demo/v1#CustomerAccount"/>
+    <rdfs:label xml:lang="en">sale for account</rdfs:label>
+    <rdfs:comment xml:lang="en">Links the sale to the exact customer account used for the transaction. Several sales may refer to the same account.</rdfs:comment>
+  </owl:ObjectProperty>
+  <owl:DatatypeProperty rdf:about="https://example.org/btp/retail-transaction-demo/v1#accountNumber">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-transaction-demo/v1#CustomerAccount"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label xml:lang="en">Account number</rdfs:label>
+    <rdfs:comment xml:lang="en">Business account identifier; unique for an account. Account identity must not be inferred from holder-name equality.</rdfs:comment>
+  </owl:DatatypeProperty>
+  <owl:DatatypeProperty rdf:about="https://example.org/btp/retail-transaction-demo/v1#saleNumber">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-transaction-demo/v1#Sale"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label xml:lang="en">Sale number</rdfs:label>
+    <rdfs:comment xml:lang="en">Identifier assigned to an individual purchase transaction, distinct in role from account and product identifiers.</rdfs:comment>
+  </owl:DatatypeProperty>
+  <owl:Class rdf:about="https://example.org/btp/retail-transaction-demo/v1#CustomerAccount">
+    <rdfs:label xml:lang="en">Customer account</rdfs:label>
+    <rdfs:comment xml:lang="en">An account used for retail purchases. Accounts have their own identifiers; distinct accounts may have identical holder display names.</rdfs:comment>
+    <rdfs:subClassOf>
+      <owl:Restriction rdf:nodeID="N43f9ab76ff10464da1e4be6dbc0e8588">
+        <owl:onProperty rdf:resource="https://example.org/btp/retail-transaction-demo/v1#accountNumber"/>
+        <owl:cardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:cardinality>
+      </owl:Restriction>
+    </rdfs:subClassOf>
+    <owl:hasKey rdf:parseType="Collection">
+      <rdf:Description rdf:about="https://example.org/btp/retail-transaction-demo/v1#accountNumber"/>
+    </owl:hasKey>
+  </owl:Class>
+  <owl:Class rdf:about="https://example.org/btp/retail-transaction-demo/v1#Sale">
+    <rdfs:label xml:lang="en">Sale</rdfs:label>
+    <rdfs:comment xml:lang="en">A purchase record for one listed product and one customer account. Records the number of purchased units, the charged per-unit price, and the sale monetary amount. This scenario excludes taxes, discounts, fees, and refunds.</rdfs:comment>
+    <rdfs:subClassOf>
+      <owl:Restriction rdf:nodeID="Nf42b8a26f31146c7956ba6d368f3fd14">
+        <owl:onProperty rdf:resource="https://example.org/btp/retail-transaction-demo/v1#saleNumber"/>
+        <owl:cardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:cardinality>
+      </owl:Restriction>
+    </rdfs:subClassOf>
+    <rdfs:subClassOf>
+      <owl:Restriction rdf:nodeID="N26396c57563f4ad7b9987154261d388c">
+        <owl:onProperty rdf:resource="https://example.org/btp/retail-transaction-demo/v1#saleForAccount"/>
+        <owl:cardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:cardinality>
+      </owl:Restriction>
+    </rdfs:subClassOf>
+    <rdfs:subClassOf>
+      <owl:Restriction rdf:nodeID="Naf129bf306944aaba118dae88b58ff16">
+        <owl:onProperty rdf:resource="https://example.org/btp/retail-transaction-demo/v1#purchasedProduct"/>
+        <owl:cardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:cardinality>
+      </owl:Restriction>
+    </rdfs:subClassOf>
+    <owl:hasKey rdf:parseType="Collection">
+      <rdf:Description rdf:about="https://example.org/btp/retail-transaction-demo/v1#saleNumber"/>
+    </owl:hasKey>
+  </owl:Class>
+  <owl:ObjectProperty rdf:about="https://example.org/btp/retail-transaction-demo/v1#purchasedProduct">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-transaction-demo/v1#Sale"/>
+    <rdfs:range rdf:resource="https://example.org/btp/retail-transaction-demo/v1#Product"/>
+    <rdfs:label xml:lang="en">purchased product</rdfs:label>
+    <rdfs:comment xml:lang="en">Links the sale to the exact catalog product being purchased. Several sales may refer to the same product.</rdfs:comment>
+  </owl:ObjectProperty>
+  <owl:DatatypeProperty rdf:about="https://example.org/btp/retail-transaction-demo/v1#sku">
+    <rdf:type rdf:resource="http://www.w3.org/2002/07/owl#FunctionalProperty"/>
+    <rdfs:domain rdf:resource="https://example.org/btp/retail-transaction-demo/v1#Product"/>
+    <rdfs:range rdf:resource="http://www.w3.org/2001/XMLSchema#string"/>
+    <rdfs:label xml:lang="en">SKU</rdfs:label>
+    <rdfs:comment xml:lang="en">Unique stock-keeping unit assigned to this catalog product.</rdfs:comment>
+  </owl:DatatypeProperty>
+  <owl:Class rdf:about="https://example.org/btp/retail-transaction-demo/v1#Product">
+    <rdfs:label xml:lang="en">Product</rdfs:label>
+    <rdfs:comment xml:lang="en">A product listing in a retail catalog. The catalog records a stable unit price for the duration of this snapshot.</rdfs:comment>
+    <rdfs:subClassOf>
+      <owl:Restriction rdf:nodeID="Nc29cbc7c749244888d43d68893af39b3">
+        <owl:onProperty rdf:resource="https://example.org/btp/retail-transaction-demo/v1#sku"/>
+        <owl:cardinality rdf:datatype="http://www.w3.org/2001/XMLSchema#nonNegativeInteger">1</owl:cardinality>
+      </owl:Restriction>
+    </rdfs:subClassOf>
+    <owl:hasKey rdf:parseType="Collection">
+      <rdf:Description rdf:about="https://example.org/btp/retail-transaction-demo/v1#sku"/>
+    </owl:hasKey>
+  </owl:Class>
+</rdf:RDF>
