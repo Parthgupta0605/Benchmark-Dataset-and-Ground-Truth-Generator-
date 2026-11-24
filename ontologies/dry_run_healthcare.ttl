@@ -1,0 +1,22 @@
+@prefix : <https://example.org/dry-run/healthcare#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+<https://example.org/dry-run/healthcare> a owl:Ontology .
+
+:Hospital a owl:Class ; rdfs:label "Hospital" .
+:Hospital_hospital_name a owl:DatatypeProperty ; rdfs:domain :Hospital ; rdfs:range xsd:string ; rdfs:label "hospital_name" ; rdfs:comment "Fictional administrative hospital name; no real institution claim." .
+:Hospital_city a owl:DatatypeProperty ; rdfs:domain :Hospital ; rdfs:range xsd:string ; rdfs:label "city" ; rdfs:comment "City from a controlled synthetic administrative vocabulary: New Delhi, Bengaluru, Hyderabad, Chennai." .
+:Hospital_hospital_type a owl:DatatypeProperty ; rdfs:domain :Hospital ; rdfs:range xsd:string ; rdfs:label "hospital_type" ; rdfs:comment "Controlled administrative hospital categories, e.g. Public, Private, Teaching." .
+:Department a owl:Class ; rdfs:label "Department" .
+:Department_department_name a owl:DatatypeProperty ; rdfs:domain :Department ; rdfs:range xsd:string ; rdfs:label "department_name" ; rdfs:comment "Controlled administrative department titles: Cardiology, Neurology, Pediatrics, General Medicine." .
+:Department_department_code a owl:DatatypeProperty ; rdfs:domain :Department ; rdfs:range xsd:string ; rdfs:label "department_code" ; rdfs:comment "Code derived from department_name using Cardiology->CARD, Neurology->NEUR, Pediatrics->PED, General Medicine->GEN. Requires an explicit dependency, not independent sampling." .
+:Department_hospital_id a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain :Department ; rdfs:range :Hospital ; rdfs:label "hospital_id" .
+:Doctor a owl:Class ; rdfs:label "Doctor" .
+:Doctor_doctor_name a owl:DatatypeProperty ; rdfs:domain :Doctor ; rdfs:range xsd:string ; rdfs:label "doctor_name" ; rdfs:comment "Fictional administrative doctor label." .
+:Doctor_specialization a owl:DatatypeProperty ; rdfs:domain :Doctor ; rdfs:range xsd:string ; rdfs:label "specialization" ; rdfs:comment "May overlap department titles but is sampled independently; do not inherit equality from the doctor department FK." .
+:Doctor_department_id a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain :Doctor ; rdfs:range :Department ; rdfs:label "department_id" .
+:HospitalDirectory a owl:Class ; rdfs:label "HospitalDirectory" .
+:HospitalDirectory_city_label a owl:DatatypeProperty ; rdfs:domain :HospitalDirectory ; rdfs:range xsd:string ; rdfs:label "city_label" ; rdfs:comment "Same hospital city inherited via hospital_id. Allowed full/abbreviated representations must be explicit." .
+:HospitalDirectory_department_label a owl:DatatypeProperty ; rdfs:domain :HospitalDirectory ; rdfs:range xsd:string ; rdfs:label "department_label" ; rdfs:comment "Independent administrative directory category; the table has no department FK and must not claim identity with a particular Department." .
+:HospitalDirectory_hospital_id a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain :HospitalDirectory ; rdfs:range :Hospital ; rdfs:label "hospital_id" .

@@ -31,14 +31,8 @@ def validate_vocabulary(resource, registry=None):
         for output, inputs in resource.dependencies.items():
             if output not in resource.fields or not inputs or not set(inputs) <= set(resource.fields):
                 raise ValueError("Invalid vocabulary functional dependency")
-            mapping = {}
-            from .vocabulary_generators import _normalized
-            for record in resource.records:
-                key = to_json([_normalized(record[f], resource.fields[f]) for f in sorted(inputs)])
-                value = to_json(_normalized(record[output], resource.fields[output]))
-                if key in mapping and mapping[key] != value:
-                    raise ValueError("Vocabulary violates declared dependency: " + output)
-                mapping[key] = value
+        from .vocabulary_generators import check_dependencies
+        check_dependencies(resource, resource.records)
     elif resource.kind == "composition":
         if resource.generator is not None:
             raise ValueError("Composition vocabulary cannot contain a generator recipe")
@@ -209,13 +203,39 @@ def sample_resource(registry, parameters, keys, context, *, support=None, cover=
     return [{"value": row[parameters["field"]]} for row in records_at(resource, indices, registry)]
 
 
+def determinant_mapping(registry, resource, field, determinants):
+    from .vocabulary_generators import dependency_mapping
+
+    cache_key = ("determinant", resource.id, resource.version, field, tuple(determinants))
+    if cache_key not in registry.vocabulary_cache:
+        bank = resource.records if resource.kind == "records" else (resource.examples or finite_records(resource, registry) or [])
+        registry.vocabulary_cache[cache_key] = dependency_mapping(resource, bank, field, determinants)
+    return registry.vocabulary_cache[cache_key]
+
+
+def sample_determinant_resource(registry, parameters, keys, context):
+    resource = registry.vocabulary(parameters["resource_id"], parameters["resource_version"])
+    field, determinants = parameters["field"], parameters["key_fields"]
+    mapping = determinant_mapping(registry, resource, field, determinants)
+    missing = [key for key in keys if key not in mapping]
+    if missing and mapping and (resource.domain != "open" or resource.examples_complete):
+        raise ValueError(f"Vocabulary {resource.id}.{field}: missing key {missing[0]} for closed determinant fields {determinants}")
+    new = dict(zip(missing, sample_resource(registry, parameters, missing, context))) if missing else {}
+    return [{"value": mapping[key]} if key in mapping else new[key] for key in keys]
+
+
 def method_specs():
     props = {"resource_id": {"type": "string"}, "resource_version": {"type": "string"},
         "field": {"type": "string"}, "group": {"type": "string"},
         "weights": {"type": "array", "items": {"type": "number", "minimum": 0}}}
     schema = {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
-    methods = [MethodSpec("sample_resource_" + t, "1", "Sample a versioned shared resource; fields with the same group and entity reuse one record", {"value": t}, schema)
-        for t in PROTOTYPE_TYPES]
+    lookup_props = {**props, "key_fields": {"type": "array", "items": {"type": "string"}, "minItems": 1}}
+    lookup_schema = {**schema, "properties": lookup_props, "required": list(lookup_props)}
+    methods = [MethodSpec("sample_resource_" + t, version, purpose, {"value": t}, parameter_schema)
+        for t in PROTOTYPE_TYPES for version, purpose, parameter_schema in (
+            ("1", "Sample a versioned shared resource; fields with the same group and entity reuse one record", schema),
+            ("2", "Read a tuple mapping for a determinant key and seed unseen keys in open resources", lookup_schema),
+        )]
     methods.extend(MethodSpec("copy_" + t, "1", "Copy a declared canonical value", {"value": t},
         {"type": "object", "properties": {}, "additionalProperties": False}, inputs={"value": t})
         for t in PROTOTYPE_TYPES)

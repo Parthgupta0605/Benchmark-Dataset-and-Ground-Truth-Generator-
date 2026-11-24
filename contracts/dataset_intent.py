@@ -9,7 +9,25 @@ class HumanReviewRequired(ValueError):
         super().__init__("Dataset semantics need human review: " + "; ".join(reasons))
 
 
-def reconcile(bundle, plan):
+def canonical_reuse_targets(bundle, attrs, covered, registry):
+    """Find nonstructural occurrences whose definition is already available in planning order."""
+    from .registry import contract_id
+    from .shared_runtime import shared_table_order
+
+    table_rank = {tid: rank for rank, tid in enumerate(shared_table_order(bundle, None))}
+    defined, reused = set(), set()
+    for target, (_, column) in sorted(attrs.items(), key=lambda item: table_rank[item[1][0].id]):
+        if column.primary_key or column.foreign_table or column.entity_path or column.identity is None:
+            continue
+        identity = contract_id(column.identity)
+        if target in covered:
+            defined.add(identity)
+        elif identity in defined or registry.reusable(column.identity):
+            reused.add(target)
+    return reused
+
+
+def reconcile(bundle, plan, registry):
     """Assignments are provisional in v4; explicit decisions own their outputs."""
     if plan.version != "4":
         if plan.decisions or plan.column_reviews or plan.representations or plan.correspondences or plan.value_domains:
@@ -44,9 +62,11 @@ def reconcile(bundle, plan):
     plan.assignments = [a for a in plan.assignments if a.target not in decisions]
     covered = {a.target for a in plan.assignments}
     covered.update(getattr(r, side) for r in plan.relationships if r.kind == "keyed_reuse" for side in ("source", "target"))
+    reused = canonical_reuse_targets(bundle, attrs, covered | decisions.keys(), registry)
     for target, review in reviews.items():
         c = attrs[target][1]
-        expected = "decision" if target in decisions else "inherited" if c.entity_path else "resource" if target in covered else None
+        expected = ("decision" if target in decisions else "inherited" if c.entity_path or target in reused
+                    else "resource" if target in covered else None)
         if review.disposition != expected:
             raise ValueError("Semantic review does not match executable ownership: " + target +
                 "; expected disposition=" + repr(expected) + ", got " + repr(review.disposition))

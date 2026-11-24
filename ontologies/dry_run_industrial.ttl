@@ -1,0 +1,22 @@
+@prefix : <https://example.org/dry-run/industrial#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+<https://example.org/dry-run/industrial> a owl:Ontology .
+
+:Machine a owl:Class ; rdfs:label "Machine" .
+:Machine_machine_name a owl:DatatypeProperty ; rdfs:domain :Machine ; rdfs:range xsd:string ; rdfs:label "machine_name" ; rdfs:comment "Fictional industrial machine label." .
+:Machine_operating_temperature_c a owl:DatatypeProperty ; rdfs:domain :Machine ; rdfs:range xsd:decimal ; rdfs:label "operating_temperature_c" ; rdfs:comment "Fixed reference temperature for each machine in Celsius, not a changing physical observation. Use a bounded plausible synthetic operating range and two decimal places." .
+:Machine_is_operational a owl:DatatypeProperty ; rdfs:domain :Machine ; rdfs:range xsd:boolean ; rdfs:label "is_operational" ; rdfs:comment "Whether the machine is operational; assume an explicit probability." .
+:Sensor a owl:Class ; rdfs:label "Sensor" .
+:Sensor_sensor_type a owl:DatatypeProperty ; rdfs:domain :Sensor ; rdfs:range xsd:string ; rdfs:label "sensor_type" ; rdfs:comment "A controlled synthetic instrument type vocabulary." .
+:Sensor_calibration_offset a owl:DatatypeProperty ; rdfs:domain :Sensor ; rdfs:range xsd:decimal ; rdfs:label "calibration_offset" ; rdfs:comment "Instrument attribute near zero with small positive and negative values. Do not add it to reference temperature without a declared operation." .
+:Sensor_machine_id a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain :Sensor ; rdfs:range :Machine ; rdfs:label "machine_id" .
+:SensorReading a owl:Class ; rdfs:label "SensorReading" .
+:SensorReading_recorded_at a owl:DatatypeProperty ; rdfs:domain :SensorReading ; rdfs:range xsd:dateTime ; rdfs:label "recorded_at" ; rdfs:comment "UTC timestamps in January 2025 with explicit second-based sampling interval." .
+:SensorReading_temperature_f a owl:DatatypeProperty ; rdfs:domain :SensorReading ; rdfs:range xsd:decimal ; rdfs:label "temperature_f" ; rdfs:comment "Visible Fahrenheit representation of the same fixed Machine reference temperature, inherited along SensorReading.sensor_id -> Sensor.machine_id -> Machine. Canonical unit is Celsius; Fahrenheit = Celsius * 1.8 + 32. This is not an independent sensor observation." .
+:SensorReading_sensor_id a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain :SensorReading ; rdfs:range :Sensor ; rdfs:label "sensor_id" .
+:MachineSnapshot a owl:Class ; rdfs:label "MachineSnapshot" .
+:MachineSnapshot_temperature_c a owl:DatatypeProperty ; rdfs:domain :MachineSnapshot ; rdfs:range xsd:decimal ; rdfs:label "temperature_c" ; rdfs:comment "The same fixed Machine reference temperature, inherited through machine_id, visible in Celsius." .
+:MachineSnapshot_recorded_at a owl:DatatypeProperty ; rdfs:domain :MachineSnapshot ; rdfs:range xsd:dateTime ; rdfs:label "recorded_at" ; rdfs:comment "UTC timestamps in January 2025. No inter-row or cross-table temporal ordering is asserted." .
+:MachineSnapshot_machine_id a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain :MachineSnapshot ; rdfs:range :Machine ; rdfs:label "machine_id" .

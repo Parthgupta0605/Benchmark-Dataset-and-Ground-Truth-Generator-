@@ -50,6 +50,11 @@ def _coalesce_equivalent_resources(plan):
         ref = (assignment.resource_id, assignment.resource_version)
         if ref in aliases:
             assignment.resource_id, assignment.resource_version = aliases[ref]
+    for decision in plan.decisions:
+        if decision.kind == "determinant_sample":
+            ref = decision.parameters.get("resource_id"), decision.parameters.get("resource_version")
+            if ref in aliases:
+                decision.parameters["resource_id"], decision.parameters["resource_version"] = aliases[ref]
     plan.resources = [resource for resource in plan.resources if (resource.id, resource.version) not in aliases]
     return aliases
 
@@ -233,7 +238,7 @@ def prepare_vocabularies(bundle, proposal, registry, *, population_hints=None, p
     from .vocabularies import capacity, distinct_field_count, validate_vocabulary
     plan = decode(SharedPlan, asdict(proposal) if isinstance(proposal, SharedPlan) else proposal)
     from .dataset_intent import reconcile
-    reconcile(bundle, plan)
+    reconcile(bundle, plan, registry)
     policy, hints = policy or GenerationPolicy(), population_hints or {}
     aliases = _coalesce_equivalent_resources(plan) if plan.version in ("3", "4") else {}
     if plan.version in ("3", "4"):

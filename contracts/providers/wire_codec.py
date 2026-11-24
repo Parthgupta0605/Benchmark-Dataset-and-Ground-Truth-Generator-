@@ -4,7 +4,7 @@ No domain decisions, target changes, output edits or context-guard relaxation.
 """
 from collections import Counter
 from copy import deepcopy
-import hashlib
+from itertools import count
 import json
 import re
 
@@ -110,7 +110,6 @@ def pack_payload(payload):
 
 def factor_schema(schema):
     counts = Counter()
-    originals = {}
     schema_maps = {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"}
     schema_lists = {"anyOf", "oneOf", "allOf", "prefixItems"}
     schema_values = {"items", "additionalItems", "additionalProperties", "unevaluatedProperties", "unevaluatedItems",
@@ -156,16 +155,17 @@ def factor_schema(schema):
             token = signature(value)
             if len(token) >= 100 and "$ref" not in value and "$id" not in value and "$anchor" not in value:
                 counts[token] += 1
-                originals[token] = value
             children(value, collect)
     collect(schema)
-    candidates = {token for token, n in counts.items() if n >= 2}
+    candidates = sorted(token for token, n in counts.items() if n >= 2)
+    aliases = (name for name in (f"w{i:x}" for i in count()) if name not in root_definitions)
+    names = dict(zip(candidates, aliases))
     definitions = {}
     def lower(value, *, own=False):
         if isinstance(value, dict):
             token = signature(value)
-            if token in candidates and not own:
-                name = "wire_d_" + hashlib.sha256(token.encode()).hexdigest()[:16]
+            if token in names and not own:
+                name = names[token]
                 if name not in definitions:
                     definitions[name] = None
                     definitions[name] = lower(value, own=True)

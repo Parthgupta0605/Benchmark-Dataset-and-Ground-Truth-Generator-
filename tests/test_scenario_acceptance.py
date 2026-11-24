@@ -20,6 +20,7 @@ from contracts.variations import variation_errors
 from examples.dry_runs.reporting import consolidated_acceptance, inspect
 from examples.dry_runs.scenarios import (SCENARIOS, acceptance_specification, ontology_text,
     prepare_bundle, reference_contracts, scenario_settings)
+from scripts.check_scenario_acceptance import check_saved
 from scripts.run_pipeline import load_pipeline_inputs
 
 
@@ -50,6 +51,24 @@ def generate(prepared):
 
 def read(path):
     return json.loads(path.read_text())
+
+
+def test_saved_acceptance_supports_full_dry_run_and_split_layouts(tmp_path):
+    setup = prepared(tmp_path, "university")
+    bundle, _, _, run, spec = setup
+    generate(setup)
+    expected = check_saved(run, spec)
+    assert expected["summary"]["scenario_semantic_status"] == "passed"
+
+    atomic_json(run / "input.json", bundle)
+    (run.parent / "input.json").unlink()
+    assert check_saved(run, spec)["summary"] == expected["summary"]
+
+    input_path = run / "normalized.json"
+    (run / "input.json").rename(input_path)
+    population = tmp_path / "separate_population"
+    (run / "population").rename(population)
+    assert check_saved(run, spec, input_path=input_path, population=population)["summary"] == expected["summary"]
 
 
 def corrupt_csv(run, report, table, column, value):

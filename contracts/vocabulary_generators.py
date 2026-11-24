@@ -71,13 +71,21 @@ def validate_generator(resource, registry=None):
 def check_dependencies(resource, records):
     """Exhaustive only over a bounded seed bank, never a dataset population."""
     for output, determinants in resource.dependencies.items():
-        values = {}
-        for row in records:
-            coordinate = to_json([_normalized(row[field], resource.fields[field]) for field in determinants])
-            value = to_json(_normalized(row[output], resource.fields[output]))
-            if coordinate in values and values[coordinate] != value:
-                raise ValueError("Vocabulary " + resource.id + ": generated bank violates dependency " + output)
-            values[coordinate] = value
+        dependency_mapping(resource, records, output, determinants)
+
+
+def dependency_mapping(resource, records, output, determinants):
+    """Index an exact typed functional mapping from an already bounded bank."""
+    from .join_observations import value_token
+    mapping = {}
+    for row in records:
+        key = tuple(value_token(row[field], resource.fields[field]) for field in determinants)
+        if key in mapping and value_token(mapping[key], resource.fields[output]) != value_token(row[output], resource.fields[output]):
+            reason = ("generated bank violates dependency" if resource.kind == "generator" and records is not resource.examples
+                      else "violates declared dependency")
+            raise ValueError(f"Vocabulary {resource.id}: {reason} {output} for key {key}")
+        mapping.setdefault(key, row[output])
+    return mapping
 
 
 def _normalized(value, dtype):

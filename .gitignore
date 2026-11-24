@@ -93,6 +93,7 @@ AGENT_HANDOFF.md
 !/scripts/hpc/
 /scripts/hpc/*
 !/scripts/hpc/semantic_live.py
+!/scripts/hpc/run_pragya.py
 
 # Retain example configs and the two model profiles used by regression tests.
 /configs/*

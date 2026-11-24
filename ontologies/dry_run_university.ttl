@@ -1,0 +1,22 @@
+@prefix : <https://example.org/dry-run/university#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+<https://example.org/dry-run/university> a owl:Ontology .
+
+:Student a owl:Class ; rdfs:label "Student" .
+:Student_student_name a owl:DatatypeProperty ; rdfs:domain :Student ; rdfs:range xsd:string ; rdfs:label "student_name" ; rdfs:comment "Fictional student names; no real personal data." .
+:Student_admission_date a owl:DatatypeProperty ; rdfs:domain :Student ; rdfs:range xsd:date ; rdfs:label "admission_date" ; rdfs:comment "Calendar admission date within the synthetic 2022-2024 cohort." .
+:Student_is_active a owl:DatatypeProperty ; rdfs:domain :Student ; rdfs:range xsd:boolean ; rdfs:label "is_active" ; rdfs:comment "Student active status; propose a probability and justify it as a synthetic prior." .
+:Course a owl:Class ; rdfs:label "Course" .
+:Course_course_title a owl:DatatypeProperty ; rdfs:domain :Course ; rdfs:range xsd:string ; rdfs:label "course_title" ; rdfs:comment "Fictional course title from a small academic subject vocabulary." .
+:Course_credits a owl:DatatypeProperty ; rdfs:domain :Course ; rdfs:range xsd:integer ; rdfs:label "credits" ; rdfs:comment "Positive course credits, typically a small integer from 1 to 6." .
+:Course_course_level a owl:DatatypeProperty ; rdfs:domain :Course ; rdfs:range xsd:string ; rdfs:label "course_level" ; rdfs:comment "Controlled academic levels, such as Undergraduate and Postgraduate." .
+:Enrollment a owl:Class ; rdfs:label "Enrollment" .
+:Enrollment_enrollment_date a owl:DatatypeProperty ; rdfs:domain :Enrollment ; rdfs:range xsd:date ; rdfs:label "enrollment_date" ; rdfs:comment "Synthetic enrollment in 2024-2025. Intended date >= referenced Student admission_date requires an explicit temporal dependency; compact independent planning may omit it." .
+:Enrollment_student_id a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain :Enrollment ; rdfs:range :Student ; rdfs:label "student_id" .
+:Enrollment_course_id a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain :Enrollment ; rdfs:range :Course ; rdfs:label "course_id" .
+:StudentProfile a owl:Class ; rdfs:label "StudentProfile" .
+:StudentProfile_preferred_language a owl:DatatypeProperty ; rdfs:domain :StudentProfile ; rdfs:range xsd:string ; rdfs:label "preferred_language" ; rdfs:comment "A controlled small language vocabulary, such as English, Hindi, Tamil." .
+:StudentProfile_scholarship_amount a owl:DatatypeProperty ; rdfs:domain :StudentProfile ; rdfs:range xsd:decimal ; rdfs:label "scholarship_amount" ; rdfs:comment "Nonnegative scholarship award in synthetic currency units. Positive awards may be right-skewed, with a declared bounded law and two decimal places." .
+:StudentProfile_student_id a owl:ObjectProperty, owl:FunctionalProperty ; rdfs:domain :StudentProfile ; rdfs:range :Student ; rdfs:label "student_id" .

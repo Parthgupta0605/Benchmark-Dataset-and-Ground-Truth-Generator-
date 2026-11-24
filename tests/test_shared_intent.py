@@ -250,11 +250,11 @@ def test_identifier_and_quantity_stay_generators_while_label_depends_on_code(tmp
             f"{table}.quantity": {"kind": "independent", "method_id": "sample_integer",
                 "parameters": {"min": 1, "max": 20}, "rationale": "Generate a count"},
             f"{table}.label": {"kind": "vocabulary", "resource_id": "labels", "field": "label",
-                "sources": [{"attribute_ref": f"{table}.code"}], "rationale": "Code determines class"},
+                "sources": [{"attribute_ref": f"{table}.code"}], "role": "label", "rationale": "Code determines class"},
             f"{table}.label_copy": {"kind": "copy", "source": {"attribute_ref": f"{table}.label"},
                                     "rationale": "Repeat the canonical label"},
             f"{table}.optional_label": {"kind": "vocabulary", "resource_id": "labels", "field": "label",
-                "null_rate": 0.5, "sources": [{"attribute_ref": f"{table}.code"}],
+                "null_rate": 0.5, "sources": [{"attribute_ref": f"{table}.code"}], "role": "label",
                 "rationale": "The code fixes both the label and whether it is known"},
         })
     provider = live_response(intent)
@@ -287,6 +287,90 @@ def test_identifier_and_quantity_stay_generators_while_label_depends_on_code(tmp
                     if entry["operation"]["kind"] == "determinant_sample"]
     assert len(dependencies) == 4
     assert all(entry["relationship_strength"] == "deterministic_declared_function" for entry in dependencies)
+
+
+@pytest.mark.parametrize("declare_resource_dependencies", [True, False])
+def test_declared_tuple_mappings_follow_composite_keys_and_chains(tmp_path, declare_resource_dependencies):
+    data = bundle(["zone", "code", "label", "district", "tone"])
+    data.tables[:] = data.tables[:1]
+    records = [
+        {"sector": "West", "marker": "A", "value": "Oak", "region": "One", "color": "Amber"},
+        {"sector": "East", "marker": "A", "value": "Elm", "region": "Two", "color": "Blue"},
+        {"sector": "West", "marker": "B", "value": "Ash", "region": "One", "color": "Green"},
+    ]
+    fields = {"zone": "sector", "code": "marker", "label": "value", "district": "region", "tone": "color"}
+    rules = {
+        "Alpha." + col: {"kind": "vocabulary", "resource_id": "typed_tuples", "role": "record",
+                         "field": field, "rationale": "Use the declared tuple."}
+        for col, field in fields.items()
+    }
+    for col, inputs in (("label", ["code", "zone"]), ("district", ["label"]), ("tone", ["zone", "code"])):
+        rules["Alpha." + col]["sources"] = [{"attribute_ref": "Alpha." + key} for key in inputs]
+    raw = {
+        "resources": [{"id": "typed_tuples", "fields": dict.fromkeys(fields.values(), "string"),
+                       "examples": records, "examples_complete": True, "rationale": "Declared mappings."}],
+        "columns": rules, "relationships": [], "unresolved": [],
+    }
+    if declare_resource_dependencies:
+        raw["resources"][0]["dependencies"] = {
+            "value": ["sector", "marker"], "region": ["value"], "color": ["sector", "marker"],
+        }
+    reg = registry(tmp_path)
+    planner = Planner(reg, live_response(raw), tmp_path / "planning", planning_mode="shared")
+    results = planner.plan_bundle(data)
+    assert all(result.validation.executable for result in results)
+    assert planner.shared_fallback is None
+    laws = {law.target: law for law in planner.shared_plan.decisions}
+    assert laws["Alpha.label"].parameters["key_fields"] == ["marker", "sector"]
+    assert [source.attribute_ref for source in laws["Alpha.label"].sources] == ["Alpha.code", "Alpha.zone"]
+    assert laws["Alpha.district"].parameters["key_fields"] == ["value"]
+
+    out = tmp_path / "population"
+    populate(data, results, reg, out, row_count=40, chunk_size=5)
+    rows = json.loads((out / "rows.json").read_text())["Alpha"]
+    expected = {(row["sector"], row["marker"]): (row["value"], row["region"], row["color"]) for row in records}
+    assert len({(row["zone"], row["code"]) for row in rows}) == len(records)
+    for row in rows:
+        assert (row["label"], row["district"], row["tone"]) == expected[row["zone"], row["code"]]
+
+
+@pytest.mark.parametrize("domain", ["open", "closed"])
+def test_detached_keys_keep_supplied_tuples_and_follow_the_domain_policy(tmp_path, domain):
+    data = bundle(["external", "output", "companion"])
+    data.tables[:] = data.tables[:1]
+    source = {"attribute_ref": "Alpha.external", "role": "key"}
+    pool = [{"key": "Known", "value": "Gold", "code": "G"},
+            {"key": "Other", "value": "Blue", "code": "B"}]
+    raw = {"resources": [{"id": "book", "fields": dict.fromkeys(pool[0], "string"),
+                          "domain": domain, "estimated_size": 2, "examples": pool, "rationale": "Supplied key pairs.",
+                          "dependencies": {"value": ["key"], "code": ["key"]}}],
+           "columns": {"Alpha.external": {"kind": "independent", "method_id": "sample_categorical",
+               "parameters": {"values": ["Known", "Novel"], "weights": [1, 1]}, "rationale": "Independent keys."}},
+           "relationships": [], "unresolved": []}
+    raw["columns"].update({
+        "Alpha." + name: {"kind": "vocabulary", "resource_id": "book", "field": field,
+                         "sources": [source], "rationale": "Apply the key mapping."}
+        for name, field in (("output", "value"), ("companion", "code"))
+    })
+    reg = registry(tmp_path)
+    planner = Planner(reg, live_response(raw), tmp_path / "planning", planning_mode="shared")
+    results = planner.plan_bundle(data)
+    assert all(result.validation.executable for result in results)
+    out = tmp_path / "population"
+    if domain == "closed":
+        with pytest.raises(ValueError, match="missing key.*Novel.*closed determinant"):
+            populate(data, results, reg, out, row_count=40, chunk_size=3)
+        return
+    for chunk in (3, 11):
+        populate(data, results, reg, tmp_path / str(chunk), row_count=40, chunk_size=chunk)
+    first = (tmp_path / "3" / "rows.json").read_bytes()
+    assert first == (tmp_path / "11" / "rows.json").read_bytes()
+    rows = json.loads(first)["Alpha"]
+    observed = {key: {(row["output"], row["companion"]) for row in rows if row["external"] == key}
+                for key in ("Known", "Novel")}
+    assert observed["Known"] == {("Gold", "G")}
+    assert len(observed["Novel"]) == 1
+    assert observed["Novel"] <= {(row["value"], row["code"]) for row in pool}
 
 
 def test_overlap_sizes_respect_unique_count_and_finite_support():
@@ -590,3 +674,46 @@ def test_compatible_keyed_copy_and_domain_survive_an_unrelated_structural_confli
     rows = json.loads((tmp_path / "population/rows.json").read_text())
     labels = {row["id"]: row["label"] for row in rows["Alpha"]}
     assert all(row["label"] == labels[row["owner"]].upper() for row in rows["Beta"])
+
+
+@pytest.mark.parametrize("use_backups", [True, False])
+def test_recovery_reuses_shared_canonical_contract(tmp_path, use_backups):
+    data = bundle(["label"])
+    parent, child = data.tables
+    child.columns[1].identity = parent.columns[1].identity = Identity("urn:shared", "urn:label")
+    child.columns.extend([
+        InputColumn("Beta.owner", "owner", "integer", parent.columns[0].identity,
+                    entity_path=["urn:owner"], foreign_table=parent.id, foreign_column=parent.columns[0].id),
+        InputColumn("Beta.code", "code", "string", Identity("urn:Beta", "urn:code")),
+    ])
+    backup = {"kind": "independent", "method_id": "sample_categorical",
+              "parameters": {"values": ["Z"], "weights": [1]}, "rationale": "Backup code."}
+    raw = {"columns": {}, "resources": [], "relationships": [], "unresolved": []}
+    if use_backups:
+        raw["columns"]["Beta.code"] = backup
+        raw["preferred_rules"] = {"Beta.code": [{"kind": "copy", "source": {"attribute_ref": "Alpha.code"},
+                                                  "rationale": "Unknown source column."}]}
+        raw["resources"] = [{"id": "labels", "fields": {"value": "string"}, "rationale": "Synthetic labels.",
+                             "examples_complete": True, "examples": [{"value": "Amber"}, {"value": "Blue"}]}]
+        raw["relationships"] = [{"kind": "keyed_reuse", "source": "Alpha.label", "target": "Beta.label",
+                                  "source_key": "Alpha.id", "target_key": "Beta.owner", "rationale": "Use owner label.",
+                                  "vocabulary": {"resource_id": "labels", "field": "value"}}]
+    reg = registry(tmp_path)
+    provider = live_response(raw)
+    planner = Planner(reg, provider, tmp_path / "planning", planning_mode="shared")
+    results = planner.plan_bundle(data)
+    assert all(r.validation.executable for r in results)
+    assert len(provider.requests) == 1
+    bindings = {b.column_id: b.contract for r in results for b in r.proposal.bindings}
+    assert bindings["Alpha.label"] == bindings["Beta.label"]
+    assert sum(d.id == bindings["Alpha.label"].id for r in results for d in r.proposal.definitions) == 1
+    report = populate(data, results, reg, tmp_path / "population", row_count=4)
+    defaults = planner.shared_fallback["defaulted_columns"]
+    if use_backups:
+        assert not defaults
+        assert planner.shared_rule_selection["targets"]["Beta.code"]["selected"] == "model_backup"
+        assert any(c["kind"] == "keyed_reuse" and c["passed"] for c in report["shared_checks"])
+    else:
+        assert set(defaults) == {"Alpha.label", "Beta.code"}
+        assert next(r for r in planner.shared_plan.column_reviews if r.target == "Beta.label").disposition == "inherited"
+        assert not planner.shared_plan.relationships

@@ -20,7 +20,7 @@ from contracts.registry import atomic_json
 from ontology.evidence import planner_view
 from .wire_codec import NOTE as CODEC_NOTE, pack_payload, factor_schema
 
-TRANSPORT_VERSION = "1"
+TRANSPORT_VERSION = "2"
 
 NOTE = """Shared-schema fact-reference transport: table/column facts containing
 assertion_ref refer to the exact RDF assertion with that ID in
@@ -169,7 +169,7 @@ class CompleteEvidenceAdapter:
                     for s in (request.payload.get("ontology_evidence") or {}).get("statements", [])})
         atomic_json(folder / "transport.json", {"version": TRANSPORT_VERSION, "source_assertions_removed": 0,
             "raw_fact_reference_roundtrip_passed": True, "unique_referenced_facts": len(expansion),
-            "rdf_graph_isomorphism_verified": True,
+            "rdf_graph_isomorphism_verified": True, "response_schema_roundtrip_verified": True,
             "source_assertions": len(request.payload["ontology_evidence"]["statements"]),
             "input_sha256": hashlib.sha256(json.dumps(asdict(request), sort_keys=True).encode()).hexdigest()})
         response = self.provider.complete(wire)

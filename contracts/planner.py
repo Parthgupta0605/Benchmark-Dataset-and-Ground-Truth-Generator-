@@ -216,7 +216,8 @@ class Planner:
                             from .intent_fallback import recover_intent
                             (raw_plan, plan, preparation), self.shared_fallback = recover_intent(
                                 bundle, ranked, self.population_hints, self.policy, response_schema,
-                                evaluate, hard_requirements, exc, alternatives=alternatives, model_backups=backups)
+                                evaluate, hard_requirements, exc, registry=self.registry,
+                                alternatives=alternatives, model_backups=backups)
                             atomic_json(folder / f"fallback-{attempt}.json", self.shared_fallback)
                         if selection is not None:
                             effective = effective_intent["columns"]

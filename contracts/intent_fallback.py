@@ -7,6 +7,7 @@ from math import ceil, floor
 from jsonschema import Draft202012Validator
 
 from .models import PROTOTYPE_TYPES
+from .registry import contract_id
 from .shared_planning import handles
 from .temporal import bound_value, format_timestamp
 from .vocabulary_preparation import _rows
@@ -128,7 +129,7 @@ def default_law(column, rows, policy, facts):
 
 
 def recover_intent(bundle, raw, hints, policy, schema, evaluate, hard_requirements, original_error,
-                   *, alternatives=None, model_backups=None):
+                   *, registry, alternatives=None, model_backups=None):
     """Retain executable rules, using local compilation to isolate a failed component."""
     attrs = handles(bundle)
     slots = schema["properties"]["columns"]["properties"]
@@ -144,9 +145,18 @@ def recover_intent(bundle, raw, hints, policy, schema, evaluate, hard_requiremen
         if rule["hard"]:
             source_rules.setdefault(rule["column_id"], []).append(rule)
 
-    def usable(target, law):
-        return (law is not None and validator.evolve(schema=slots[target]).is_valid(law)
-                and not (law["kind"] == "copy" and law["source"]["attribute_ref"] == target))
+    def rejection(target, law):
+        if law is None:
+            return "missing model rule"
+        if not validator.evolve(schema=slots[target]).is_valid(law):
+            return "invalid model rule"
+        if law["kind"] == "copy" and law["source"]["attribute_ref"] == target:
+            return "self-copy"
+        sources = [law["source"]] if law["kind"] == "copy" else law.get("sources", [])
+        for source in sources:
+            if source["attribute_ref"] not in attrs:
+                return "unknown source: " + source["attribute_ref"]
+        return None
 
     for target in slots:
         table, column = attrs[target]
@@ -162,18 +172,17 @@ def recover_intent(bundle, raw, hints, policy, schema, evaluate, hard_requiremen
         if target not in protected:
             defaults[target] = (column, _rows(table, hints), facts)
         law = proposed.get(target)
-        if not usable(target, law):
-            alternate = next((item for item in alternatives.get(target, []) if usable(target, item)), None)
+        reason = rejection(target, law)
+        if reason:
+            candidates = [*alternatives.get(target, []), model_backups.get(target)]
+            alternate = next((item for item in candidates if not rejection(target, item)), None)
             if alternate is not None:
                 proposed[target] = alternate
-                omissions.append({"section": "columns", "target": target, "item": law, "reason": "invalid preferred rule"})
+                omissions.append({"section": "columns", "target": target, "item": law, "reason": reason})
                 continue
             if target in protected:
                 raise ValueError("No usable model rule for an explicit requirement: " + target)
-            source = law.get("source") if isinstance(law, dict) else None
-            replacements[target] = ("missing model rule" if law is None else
-                                    "self-copy" if isinstance(source, dict) and source.get("attribute_ref") == target
-                                    else "invalid model rule")
+            replacements[target] = reason
     for target in sorted(set(proposed) - slots.keys()):
         omissions.append({"section": "columns", "target": target, "reason": "outside model-owned columns"})
 
@@ -205,16 +214,32 @@ def recover_intent(bundle, raw, hints, policy, schema, evaluate, hard_requiremen
     if "assumptions" in raw and validator.evolve(schema=schema["properties"]["assumptions"]).is_valid(raw["assumptions"]):
         intent["assumptions"] = raw["assumptions"]
 
+    from .shared_runtime import shared_table_order
+    table_rank = {tid: rank for rank, tid in enumerate(shared_table_order(bundle, None))}
+    ordered_slots = sorted(slots, key=lambda target: table_rank[attrs[target][0].id])
+    identities = {target: contract_id(attrs[target][1].identity) for target in slots if attrs[target][1].identity}
+    fixed = {identities[target] for target in identities if registry.reusable(attrs[target][1].identity)}
+
     def test(candidate):
         candidate = deepcopy(candidate)
         covered = {endpoint for rel in candidate["relationships"] if rel["kind"] == "keyed_reuse" or rel.get("vocabulary")
                    for endpoint in (rel["source"], rel["target"])}
-        substitutions = {target: replacements.get(target, "model rule cannot be compiled with retained rules")
-                         for target in defaults if target not in candidate["columns"] and target not in covered}
-        for target in substitutions:
+        substitutions = {}
+        defined = set(fixed)
+        for target in ordered_slots:
+            identity = identities.get(target)
+            if target in candidate["columns"] or target in covered:
+                if identity is not None:
+                    defined.add(identity)
+                continue
+            if target not in defaults or identity in defined:
+                continue
             column, rows, facts = defaults[target]
             domain = candidate.get("value_domains", {}).get(target, {})
             candidate["columns"][target] = default_law(column, rows, policy, {**domain, **facts})
+            substitutions[target] = replacements.get(target, "model rule cannot be compiled with retained rules")
+            if identity is not None:
+                defined.add(identity)
         used = {law["resource_id"] for law in candidate["columns"].values() if law["kind"] == "vocabulary"}
         used.update(rel["vocabulary"]["resource_id"] for rel in candidate["relationships"] if rel.get("vocabulary"))
         candidate["resources"] = [item for item in candidate["resources"] if item["id"] in used]
@@ -272,7 +297,7 @@ def recover_intent(bundle, raw, hints, policy, schema, evaluate, hard_requiremen
         ordered = sorted(pending.items(), key=lambda item: law_priority(item[1])) if alternatives else pending.items()
         for target, law in ordered:
             for candidate in [law, *alternatives.get(target, [])]:
-                if usable(target, candidate) and admit("columns", {target: candidate}):
+                if not rejection(target, candidate) and admit("columns", {target: candidate}):
                     break
         for rel in intent["relationships"]:
             if rel not in baseline["relationships"]:

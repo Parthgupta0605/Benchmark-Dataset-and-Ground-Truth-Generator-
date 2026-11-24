@@ -445,8 +445,12 @@ def sample_operation(registry, operation, row_keys, readers, columns, seed, defi
         if any(None in key for key in row_keys):
             raise ValueError("Null determinant in vocabulary dependency: " + operation.id)
         sampling_keys = list(dict.fromkeys(row_keys))
-        generated = sample_records(registry, operation.method, params, sampling_keys,
-                                   {"seed": seed, "contract_id": operation.id})
+        context = {"seed": seed, "contract_id": operation.id}
+        if params.get("key_fields"):
+            from .vocabularies import sample_determinant_resource
+            generated = sample_determinant_resource(registry, params, sampling_keys, context)
+        else:
+            generated = sample_records(registry, operation.method, params, sampling_keys, context)
         by_key = dict(zip(sampling_keys, generated))
         records = [by_key[key] for key in row_keys]
     else:

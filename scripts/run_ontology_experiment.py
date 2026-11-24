@@ -29,6 +29,9 @@ def main():
     p.add_argument('--evidence-transport',choices=['lossless','off'])
     p.add_argument('--repair-budget',type=int,default=0,help='explicitly authorize automatic model repairs; default stops at the first failure')
     p.add_argument('--ssh-node',help='allocated PRAGYA node; Ollama remains on its loopback')
+    p.add_argument('--ssh-host', default='pragya.iitd.ac.in', help='SSH login host, user@host, or configured alias')
+    p.add_argument('--ssh-socket', type=Path, help='existing SSH control socket for the login host')
+    p.add_argument('--ollama-port', type=int, default=11438, help='Ollama loopback port on --ssh-node')
     p.add_argument('--response-timeout',type=float,default=3600)
     p.add_argument('--planning-mode',choices=['semantic','shared'],default='semantic')
     p.add_argument('--shared-plan',type=Path,help='Optional reviewed shared-resource plan')
@@ -69,7 +72,8 @@ def main():
             if args.base_url: profile['base_url']=args.base_url
             if args.ssh_node:
                 from contracts.providers.pragya_rpc import PragyaRPCAdapter
-                raw=PragyaRPCAdapter(node=args.ssh_node,**profile,trace_dir=out/'model_calls',seed=42)
+                raw=PragyaRPCAdapter(node=args.ssh_node, ssh_host=args.ssh_host, control_socket=args.ssh_socket,
+                    ollama_port=args.ollama_port, **profile, trace_dir=out/'model_calls', seed=42)
             else:
                 raw=OllamaAdapter(**profile,trace_dir=out/'model_calls',seed=42)
             metadata={'profile':profile,'server':raw.api('/api/version'),'models':raw.api('/api/tags'),

@@ -6,12 +6,12 @@ import math
 
 import networkx as nx
 
-from .dataset_intent import HumanReviewRequired
+from .dataset_intent import HumanReviewRequired, canonical_reuse_targets
 from .models import to_json
 from .shared_models import representation_methods, representation_schema, shared_plan_schema, value_domain_schema
 
 
-INTENT_VERSION = "11"
+INTENT_VERSION = "13"
 INTENT_PROMPT = """Use the ontology and schema as evidence. Return JSON with columns, preferred_rules,
 resources, relationships and unresolved. Describe three separate parts of generation:
 1. Value domain: use value_domains[target] for justified constraints on canonical
@@ -70,8 +70,11 @@ Choose a rule based on how each canonical value is obtained:
   those column laws weight the joint records. Set examples_complete only if
   examples is exhaustive. Use resource dependencies for fixed field-to-field laws.
   Put actual determinant column handles in a vocabulary rule's optional sources
-  when those columns fix the sampled value. Use weighted tuples for weaker
-  associations that allow several outcomes for the same determinant.
+  when those columns fix the sampled value. With supplied tuples, declare the
+  resource's determinant fields in dependencies so the planner can look up the
+  exact value. For a source generated outside that resource, sources[].role can
+  name the resource field it corresponds to. A top-level role on a lookup must
+  match the source vocabulary bindings. Use weighted tuples for weaker associations.
 * mapping uses one source and parameters.mapping for a complete string lookup.
 * dependent_date uses one date source and parameters.start, end, min_days and
   max_days where needed to express a justified absolute window or relative lag.
@@ -420,6 +423,46 @@ def _bind_relationships(relationships, laws, attrs, relation_paths):
                 law.setdefault("resource_version", binding["resource_version"])
 
 
+def _bind_determinant_fields(item, sources, determinants, fields, bindings, attrs):
+    """Map schema-column inputs to the vocabulary's typed determinant tuple."""
+    target = item["target"]
+    if ((determinants and len(sources) != len(determinants))
+            or len({s["attribute_ref"] for s in sources}) != len(sources)):
+        raise ValueError("Sources must match the declared determinant fields: " + target)
+    matched, unbound = {}, []
+    for source in sources:
+        handle = source["attribute_ref"]
+        binding = bindings.get(handle)
+        same_resource = binding and all(binding[k] == item[k] for k in ("resource_id", "resource_version"))
+        role = item.get("role")
+        if role and not (same_resource and binding.get("role") == role
+                         and binding.get("weights", []) == item.get("weights", [])
+                         and source.get("relation_ref") is None):
+            raise ValueError("Determinant and output need compatible vocabulary bindings for role " + role + ": " + target)
+        hint = source.get("role")
+        if same_resource and hint is not None and hint != binding["field"]:
+            raise ValueError("Source field disagrees with its vocabulary binding: " + handle)
+        field = binding["field"] if same_resource else hint
+        if field is None:
+            unbound.append(source)
+        elif ((determinants and field not in determinants) or field == item["field"]
+                or field in matched or fields.get(field) != attrs[handle][1].dtype):
+            raise ValueError("Incompatible or repeated determinant field " + field + ": " + target)
+        else:
+            matched[field] = source
+    if not determinants:
+        if unbound and matched:
+            raise ValueError("Bind every determinant source to a vocabulary field: " + target)
+        return sorted(matched.items())
+    for source in unbound:
+        dtype = attrs[source["attribute_ref"]][1].dtype
+        choices = [field for field in determinants if field not in matched and fields.get(field) == dtype]
+        if len(choices) != 1:
+            raise ValueError("Name the determinant field in sources[].role for " + source["attribute_ref"])
+        matched[choices[0]] = source
+    return sorted(matched.items())
+
+
 def compile_intent(bundle, raw, registry, hints, policy, relation_paths, *, schema=None):
     """Give model choices deterministic identities and executable coverage."""
     from jsonschema import Draft202012Validator
@@ -537,9 +580,11 @@ def compile_intent(bundle, raw, registry, hints, policy, relation_paths, *, sche
             raise HumanReviewRequired(["Select the grouping route for " + source + " -> " + target])
         item["group_path"] = routes[0]
 
+    bindings = {}
+    resources = {**explicit, **{(name, resource["version"]): resource for name, resource in proposed.items()}}
     for item in plan["assignments"]:
         target, name, field = item["target"], item["resource_id"], item["field"]
-        if target in assignments or target in decisions:
+        if target in bindings or target in decisions:
             raise ValueError("Multiple generation laws for " + target)
         if target not in attrs:
             raise ValueError("Unknown assignment target: " + target)
@@ -553,20 +598,40 @@ def compile_intent(bundle, raw, registry, hints, policy, relation_paths, *, sche
             version = existing[name][0].version
         elif (name, version) not in explicit:
             raise ValueError("Use a declared vocabulary or select an existing version for " + target)
-        resource = proposed[name] if name in proposed and version == proposed[name]["version"] else explicit[name, version]
+        resource = resources[name, version]
         fields = resource["fields"] if isinstance(resource, dict) else resource.fields
         if fields.get(field) != column.dtype:
             raise ValueError(f"Vocabulary field {name}.{field} is unknown or incompatible with {target}")
         item["resource_version"] = version
+        bindings[target] = item
+
+    for target, assignment in bindings.items():
+        item = dict(assignment)
+        name, version, field = item["resource_id"], item["resource_version"], item["field"]
+        resource = resources[name, version]
+        table, column = attrs[target]
         sources = item.pop("sources", None)
         if sources:
-            if item.get("role"):
-                raise ValueError("A determinant-based vocabulary law does not need a row role: " + target)
             resolve_scalar_sources(target, sources)
+            metadata = resource if isinstance(resource, dict) else {
+                "fields": resource.fields, "dependencies": resource.dependencies,
+                "examples": resource.examples or resource.records, "units": resource.units,
+            }
+            determinants = metadata.get("dependencies", {}).get(field)
+            parameters = {"resource_id": name, "resource_version": version, "field": field,
+                          "group": "determinant:" + field, "weights": item.get("weights", [])}
+            method_version = "1"
+            binding = (_bind_determinant_fields(item, sources, determinants, metadata["fields"], bindings, attrs)
+                       if determinants or (metadata.get("examples") and len(metadata["fields"]) > 1) else [])
+            if binding:
+                keys, sources = map(list, zip(*binding))
+                parameters.update(key_fields=keys, group="determinant:" + to_json(keys))
+                method_version = "2"
+            elif item.get("role"):
+                parameters["group"] = "determinant:" + to_json([item["role"], field])
             decision = {"target": target, "kind": "determinant_sample", "rationale": item["rationale"],
-                        "sources": sources, "method_id": "sample_resource_" + column.dtype,
-                        "parameters": {"resource_id": name, "resource_version": version, "field": field,
-                                       "group": "determinant:" + field, "weights": item.get("weights", [])},
+                        "sources": sources, "method_id": "sample_resource_" + column.dtype, "method_version": method_version,
+                        "parameters": parameters, "canonical_unit": metadata.get("units", {}).get(field),
                         "unique": item.get("unique", False), "null_rate": item.get("null_rate", 0)}
             decisions[target] = decision
             plan["decisions"].append(decision)
@@ -678,6 +743,9 @@ def compile_intent(bundle, raw, registry, hints, policy, relation_paths, *, sche
         if rel["kind"] == "keyed_reuse":
             for endpoint in (rel["source"], rel["target"]):
                 coverage.setdefault(endpoint, ("resource", rel["rationale"]))
+    for target in canonical_reuse_targets(bundle, attrs, coverage, registry):
+        coverage[target] = ("inherited", "Reuse the canonical contract for this property")
+
     reviews, missing = [], []
     for target, (_, column) in attrs.items():
         if column.primary_key or column.foreign_table:

@@ -43,7 +43,7 @@ def retail_request(tmp_path_factory):
     provider = Capture()
     registry = Registry(); install_builtins(registry)
     planner = Planner(registry, provider, tmp_path_factory.mktemp("retail-request"), planning_mode="shared",
-                      population_hints={"default_rows": 10, "row_counts": {table.name: 10 for table in bundle.tables}})
+                      population_hints={"default_rows": 100, "row_counts": {table.name: 100 for table in bundle.tables}})
     with pytest.raises(Captured):
         planner.plan_shared(bundle)
     return provider.request
@@ -73,14 +73,15 @@ def test_real_retail_request_reaches_provider_without_relaxing_budget_or_losing_
     assert logical["structural_joins"] == retail_request.payload["structural_joins"]
     assert logical["population_hints"] == retail_request.payload["population_hints"]
     folder, = (tmp_path / "projection").iterdir()
-    expansion = json.loads((folder / "fact_reference_expansion.json").read_text())
+    expansion = json.loads((folder / "fact_reference_expansion.json").read_text(encoding="utf-8"))
     tables = deepcopy(logical["tables"])
     for table in tables:
         for owner in [table, *table["columns"]]:
             owner["facts"] = [expansion[f["assertion_ref"]] if set(f) == {"assertion_ref"} else f for f in owner.get("facts", [])]
     assert tables == retail_request.payload["tables"]
-    assert json.loads((folder / "unprojected_request.json").read_text()) == original
-    assert json.loads((folder / "transport.json").read_text())["rdf_graph_isomorphism_verified"]
+    assert json.loads((folder / "unprojected_request.json").read_text(encoding="utf-8")) == original
+    transport = json.loads((folder / "transport.json").read_text(encoding="utf-8"))
+    assert transport["rdf_graph_isomorphism_verified"] and transport["response_schema_roundtrip_verified"]
 
 
 def test_codec_roundtrip_protects_targets_literals_and_reference_like_strings():
@@ -118,15 +119,18 @@ def test_preexisting_schema_references_and_identifier_scopes_are_not_relocated()
 def test_factoring_preserves_root_local_recursive_expression_references():
     from contracts.expressions import numeric_expression_schema
     expression, definitions = numeric_expression_schema(["T.x"])
+    definitions["w0"] = {"const": "existing definition"}
     leaf = {"type": "object", "properties": {"expression": expression, "rationale": {"type": "string"}},
             "required": ["expression", "rationale"], "additionalProperties": False}
-    schema = {"type": "object", "$defs": definitions, "properties": {"a": leaf, "b": leaf}}
+    schema = {"type": "object", "$defs": definitions,
+              "properties": {"a": leaf, "b": leaf, "existing": {"$ref": "#/$defs/w0"}}}
     factored = factor_schema(schema)
     assert len(factored["$defs"]) > len(definitions)
+    assert factored["$defs"]["w0"] == definitions["w0"]
     valid = {"op": "add", "args": [{"column": "T.x"}, {"op": "multiply", "args": [2, 3]}]}
     invalid = {"op": "add", "args": [{"column": "T.x"}, {"op": "*", "args": []}]}
     for expr, expected in ((valid, True), (invalid, False)):
-        datum = {"a": {"expression": expr, "rationale": "Arithmetic rule"}}
+        datum = {"a": {"expression": expr, "rationale": "Arithmetic rule"}, "existing": "existing definition"}
         assert Draft202012Validator(schema).is_valid(datum) == Draft202012Validator(factored).is_valid(datum) == expected
 
 

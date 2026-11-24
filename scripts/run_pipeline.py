@@ -49,7 +49,7 @@ def load_pipeline_inputs(ontology, catalog=None, format=None):
     return schema, bundle, schema_audit, load_report
 
 
-def _run():
+def pipeline_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ontology", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
@@ -73,7 +73,11 @@ def _run():
                         help="optional removable contract assurance sidecar (shared mode)")
     parser.add_argument("--assurance-sample-rows", type=int, default=8,
                         help="bounded assurance audit rows per table/operation; 0 disables output samples")
-    args = apply_profile(parser.parse_args(), sys.argv[1:])
+    return parser
+
+
+def _run():
+    args = apply_profile(pipeline_parser().parse_args(), sys.argv[1:])
     args.out.mkdir(parents=True, exist_ok=True)
     report = {"status": "running", "ontology": str(args.ontology), "scenario_ground_truth": "not_certified",
         "planning_protocol": args.mode,

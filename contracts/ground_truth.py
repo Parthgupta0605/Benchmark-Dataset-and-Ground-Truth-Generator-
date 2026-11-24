@@ -56,8 +56,11 @@ def generation_snapshot(bundle, proposals, registry):
     from .shared_planning import plan_from_proposals
     shared = plan_from_proposals(proposals)
     if shared is not None:
+        resource_refs = {(a.resource_id, a.resource_version) for a in shared.assignments}
+        resource_refs.update((d.parameters["resource_id"], d.parameters["resource_version"])
+            for d in shared.decisions if d.kind == "determinant_sample" and d.parameters.get("key_fields"))
         snapshot["shared_resources"] = [asdict(r) for r in registry.data.vocabularies
-            if any((a.resource_id, a.resource_version) == (r.id, r.version) for a in shared.assignments)]
+            if (r.id, r.version) in resource_refs]
     return snapshot
 
 

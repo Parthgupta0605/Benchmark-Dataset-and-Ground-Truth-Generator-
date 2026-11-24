@@ -576,6 +576,26 @@ def validate(proposal: Proposal, bundle: InputBundle, registry: Registry,
                 if operation.kind == "determinant_sample":
                     if operation.input_fields or spec.inputs or not spec.id.startswith("sample_resource_"):
                         issue("invalid_determinant_sampling", operation.id)
+                    elif spec.version == "2":
+                        params = {k: p.value for k, p in operation.parameters.items()}
+                        resource = registry.vocabulary(params.get("resource_id"), params.get("resource_version"))
+                        output, fields = params.get("field"), params.get("key_fields")
+                        declared = resource.dependencies.get(output) if resource and isinstance(output, str) else None
+                        if (resource is None or not isinstance(output, str) or output not in resource.fields
+                                or not isinstance(fields, list) or len(fields) != len(operation.inputs)
+                                or any(not isinstance(field, str) for field in fields)
+                                or len(set(fields)) != len(fields) or output in fields
+                                or (declared and sorted(fields) != sorted(declared))
+                                or (not declared and not (resource.records or resource.examples))
+                                or any(c not in columns or columns[c].dtype != resource.fields.get(field)
+                                       for c, field in zip(operation.inputs, fields))):
+                            issue("invalid_determinant_mapping", "Inputs must match the declared typed vocabulary key: " + operation.id)
+                        else:
+                            from .vocabularies import determinant_mapping
+                            try:
+                                determinant_mapping(registry, resource, output, fields)
+                            except (ValueError, KeyError) as exc:
+                                issue("invalid_determinant_mapping", str(exc))
                 elif set(operation.input_fields) != set(operation.inputs) or set(operation.input_fields.values()) != set(spec.inputs):
                     issue("operation_input_mapping", operation.id)
                 elif any(spec.inputs[operation.input_fields[c]] != columns[c].dtype for c in operation.inputs):

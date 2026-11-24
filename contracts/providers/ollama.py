@@ -16,6 +16,10 @@ from contracts.registry import atomic_json
 DEFAULT_MODEL = "qwen3:4b-instruct-2507-q4_K_M"
 
 
+def _compact_json(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
+
+
 class OllamaAdapter:
     supports_evidence_transport = True
 
@@ -35,7 +39,7 @@ class OllamaAdapter:
         self.num_thread = num_thread
 
     def api(self, path, data=None):
-        request = Request(self.base_url + path, data=None if data is None else json.dumps(data, allow_nan=False).encode(),
+        request = Request(self.base_url + path, data=None if data is None else _compact_json(data).encode("utf-8"),
                           headers={"Content-Type": "application/json"})
         try:
             with urlopen(request, timeout=self.timeout) as response:
@@ -45,17 +49,18 @@ class OllamaAdapter:
             raise RuntimeError(f"Ollama HTTP {exc.code}; check the local service and model name") from None
 
     def _chat(self, system, payload, schema):
+        user_message = _compact_json(payload)
         if payload.get("ontology_evidence") is not None:
             # Explicitly prefer refusal over server-side silent context clipping.
-            # Byte budget is intentionally conservative, not a tokenizer claim.
-            input_bytes = len((system + json.dumps(payload, ensure_ascii=False) + json.dumps(schema, ensure_ascii=False)).encode("utf-8"))
+            # Count the message text and the schema in their transmitted encoding.
+            input_bytes = len((system + user_message + _compact_json(schema)).encode("utf-8"))
             if input_bytes + self.max_tokens > self.num_ctx:
                 error = ContextBudgetError(input_bytes, self.max_tokens, self.num_ctx)
                 if self.trace_dir:
                     atomic_json(self.trace_dir / (uuid.uuid4().hex + "-context-budget.json"), error.diagnostic)
                 raise error
         body = {"model": self.model, "messages": [{"role": "system", "content": system},
-            {"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))}],
+            {"role": "user", "content": user_message}],
             "format": schema, "stream": False, "think": self.thinking, "keep_alive": "5m",
             "options": {"num_ctx": self.num_ctx, "num_predict": self.max_tokens, "temperature": self.temperature, "seed": self.seed}}
         if self.top_p is not None:
