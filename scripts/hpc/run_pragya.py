@@ -1,4 +1,4 @@
-"""Submit a Lakegen pipeline to PBS or relay its contract requests over SSH."""
+"""Submit the benchmark dataset generator to PBS or relay its contract requests over SSH."""
 from __future__ import annotations
 
 import argparse
@@ -113,7 +113,7 @@ def submit(args):
     launcher.write_bytes(("#!/bin/bash\nset -eu\numask 077\nexec " + shlex.join(worker) + "\n").encode())
     resources = args.resources or ("select=1:ncpus=4:ngpus=1:mem=96gb" if args.inference == "pragya"
                                   else "select=1:ncpus=2:mem=16gb")
-    command = [args.qsub, "-N", "lakegen", "-P", args.project, "-q", args.queue, "-r", "n", "-j", "oe",
+    command = [args.qsub, "-N", "benchmark", "-P", args.project, "-q", args.queue, "-r", "n", "-j", "oe",
                "-o", str(run / "scheduler.log"), "-l", resources, "-l", "walltime=" + args.walltime, str(launcher)]
     result = subprocess.run(command, capture_output=True, text=True)
     if result.returncode:

@@ -16,7 +16,7 @@ from ontology.schema_builder import BuildConfig, build_schemata
 
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Inspect an ontology and preview its LAKEGEN schema.")
+    ap = argparse.ArgumentParser(description="Inspect an ontology and preview the benchmark generator's relational schema.")
     ap.add_argument("ontology")
     ap.add_argument("--format", default=None)
     ap.add_argument("--min-data-properties", type=int, default=2)

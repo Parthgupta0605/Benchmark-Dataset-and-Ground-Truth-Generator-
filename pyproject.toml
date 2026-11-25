@@ -1,7 +1,7 @@
 [project]
-name = "lakegen"
+name = "benchmark-dataset-generator"
 version = "0.1.0"
-description = "Reimplementation of LAKEGEN: an LLM-based tabular corpus generator for evaluating dataset discovery"
+description = "Generate synthetic relational datasets and declared join ground truth from OWL ontologies"
 requires-python = ">=3.10"
 dependencies = ["rdflib>=7.0", "networkx>=3.0", "jsonschema>=4.23"]
 

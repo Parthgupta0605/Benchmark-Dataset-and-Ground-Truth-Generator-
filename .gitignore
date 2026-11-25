@@ -58,6 +58,7 @@ AGENT_HANDOFF.md
 # Curated design references. Historical audits, checkpoints, result narratives,
 # setup diaries and superseded design notes stay local. Add new public docs here.
 /docs/*
+!/docs/USAGE.md
 !/docs/CONTRACT_PLANNER_CHAT_CHANGES.md
 !/docs/SEMANTIC_VOCABULARY_PLANNING.md
 !/docs/GROUP_ENTITY_ALIGNMENT.md
